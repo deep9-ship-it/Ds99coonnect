@@ -1,1 +1,9 @@
-
+{
+  "bridgeUrl": "https://mxwfc-198-84-114-171.run.pinggy-free.link",
+  "bridgeKey": "DSproject-74928163",
+  "heartbeatSec": 8,
+  "pauseBelowFps": 7,
+  "resumeAtFps": 15,
+  "maxSliceSec": 0.0032,
+  "debug": false
+}
