@@ -1,7 +1,6 @@
 {
   "bridgeUrl": "https://quick-fox-b050c155.tunnl.gg",
   "bridgeKey": "DSproject-74928163",
-  "kernelUrl": "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/YespowerTide.luau",
   "heartbeatSec": 4,
   "retryDelaySec": 5,
   "targetFps": 45,
