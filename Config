@@ -1,9 +1,16 @@
 {
-  "bridgeUrl": "https://crisp-tiger-443fc820.tunnl.gg",
+  "bridgeUrl": "https://golden-elm-01fa0a2e.tunnl.gg",
   "bridgeKey": "DSproject-74928163",
-  "heartbeatSec": 8,
+  "heartbeatSec": 4,
+  "retryDelaySec": 5,
+  "targetFps": 45,
+  "boostAboveFps": 45,
   "pauseBelowFps": 7,
-  "resumeAtFps": 15,
-  "maxSliceSec": 0.0032,
+  "resumeAtFps": 13,
+  "minSliceSec": 0.001,
+  "maxSliceSec": 0.022,
+  "rampIntervalSec": 0.45,
+  "minCores": 1,
+  "maxCores": 4,
   "debug": false
 }
