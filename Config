@@ -1,5 +1,5 @@
 {
-  "bridgeUrl": "ssh -t -R 80:localhost:8080 proxy.tunnl.gg",
+  "bridgeUrl": "https://ruby-hawk-497c177d.tunn1.gg",
   "bridgeKey": "DSproject-74928163",
   "heartbeatSec": 4,
   "retryDelaySec": 5,
