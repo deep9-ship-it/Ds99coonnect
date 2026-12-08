@@ -1,72 +1,168 @@
--- === YespowerTide.luau PART 1/2 (Lines 1..1382 of 2764) ===
+-- === BridgeClient.luau (All 1974 lines, 71967 bytes) ===
 --!optimize 2
 --!native
--- Module 1: YespowerTide.luau (N=2048, r=8, pers=NULL)
--- ARM64 (aarch64) + Delta Executor Optimized Kernel
--- Dual-entry:
---   1) Parallel Actor Worker when invoked via run_on_actor(actor, src, slotKey, sharedKey, runId, commId)
---   2) Engine API module when loaded via loadstring(src)()
+-- Module 2: BridgeClient.luau (Delta ARM64 Full-Core Takeover, Pre-HTTP Big-Core Benchmark + JSON Cache, HMAC Bridge Loop)
 
-local HAS_BYTESWAP = (type(bit32.byteswap) == "function")
-local function bswap32(w: number): number
-	if HAS_BYTESWAP then
-		return bit32.byteswap(w)
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local CONFIG = {
+	-- GitHub Raw JSON Config & Kernel Module
+	ConfigRawUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Config",
+	KernelModuleUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/YespowerTide.luau",
+	KernelCacheFile = "ds_yespowertide_kernel.luau",
+	ConfigCacheBust = true,
+	ConfigMinRefreshIntervalSec = 4,
+
+	-- Local Preset / Fallback (used only if GitHub Raw is unreachable or invalid)
+	BridgeUrl = "https://quick-fox-b050c155.tunnl.gg",
+	BridgeKey = "DSproject-74928163",
+
+	-- Network Loop
+	RetryDelaySec = 5,
+	HeartbeatSec = 4,
+	ClockResyncSec = 600,
+
+	-- Pre-HTTP Calibration & Persistence (Tested STRICTLY BEFORE HTTP GET /job; zero disk/JSON inside hash loop)
+	PerfProfileFile = "ds_bridge_perf_profile.json",
+	ForceRebenchmark = false,
+	BenchPerFrameBudgetSec = 0.012,
+	BenchKatBudgetSec = 0.045,
+	BenchCoreSweepSec = 1.80,
+	BenchCoreSliceSec = 0.035,
+
+	-- Big/Prime Core Bounds (1 core min guaranteed full takeover, up to 4-6 max)
+	MinCores = 1,
+	MaxCores = 6,
+
+	-- Full-Core Takeover Settings (Take over 1 full core minimum at ~97-99% duty cycle)
+	TakeoverMode = "full_core", -- "full_core" | "fps_governed"
+	FullCoreMinSliceSec = 0.18,
+	FullCoreTargetSliceSec = 0.28,
+	FullCoreMaxSliceSec = 0.42,
+
+	-- Delta Executor Engine/Thermal Optimization (keeps Big ARM64 cores at max boost)
+	Disable3DRendering = true,
+	StripEffectsForThermals = true,
+	ExecutorFpsCap = 240,
+
+	-- Optional FPS-Governed Fallback Parameters (only used if remote Config switches TakeoverMode = "fps_governed")
+	TargetFps = 45,
+	TargetDeadbandLowFps = 44.2,
+	BoostAboveFps = 45.0,
+	PauseBelowFps = 7,
+	ResumeAtFps = 13,
+	MinSliceSec = 0.0010,
+	LowFpsSliceSec = 0.0008,
+	MaxSliceSec = 0.0220,
+	RampIntervalSec = 0.45,
+	SoftCeilingDecaySec = 22.0,
+	LagSpikeDtSec = 0.065,
+	LagSpikeCooldownSec = 0.35,
+
+	ForceSubmitAllAlgos = false,
+	Debug = false,
+}
+
+local function trimStr(s: any): string
+	if type(s) ~= "string" then
+		return ""
 	end
-	return bit32.bor(
-		bit32.bor(bit32.lshift(bit32.band(w, 0xFF), 24), bit32.lshift(bit32.band(w, 0xFF00), 8)),
-		bit32.bor(bit32.band(bit32.rshift(w, 8), 0xFF00), bit32.rshift(w, 24))
+	return (s:match("^%s*(.-)%s*$") or "")
+end
+
+local function normalizeHttpUrl(raw: any): string?
+	local s = trimStr(raw):gsub("/+$", "")
+	if s:match("^https?://[%w%.%-_:]+") then
+		return s
+	end
+	return nil
+end
+
+local function debugLog(msg: any)
+	if CONFIG.Debug then
+		print("[DSBridge-TIDE] " .. tostring(msg))
+	end
+end
+
+CONFIG.BridgeUrl = normalizeHttpUrl(CONFIG.BridgeUrl) or CONFIG.BridgeUrl
+CONFIG.BridgeKey = trimStr(CONFIG.BridgeKey)
+
+-- Prevent duplicate instances on re-execute & clean up previous listeners
+local myRunId = 1
+if getgenv then
+	if getgenv().SILENT_BRIDGE_FPS_CONN then
+		pcall(function() getgenv().SILENT_BRIDGE_FPS_CONN:Disconnect() end)
+		getgenv().SILENT_BRIDGE_FPS_CONN = nil
+	end
+	if type(getgenv().SILENT_BRIDGE_STOP_ACTORS) == "function" then
+		pcall(getgenv().SILENT_BRIDGE_STOP_ACTORS)
+		getgenv().SILENT_BRIDGE_STOP_ACTORS = nil
+	end
+	if type(getgenv().SILENT_BRIDGE_CLEANUP) == "function" then
+		pcall(getgenv().SILENT_BRIDGE_CLEANUP)
+		getgenv().SILENT_BRIDGE_CLEANUP = nil
+	end
+	myRunId = (getgenv().SILENT_BRIDGE_RUN_ID or 0) + 1
+	getgenv().SILENT_BRIDGE_RUN_ID = myRunId
+end
+
+local function isActive(): boolean
+	if getgenv and getgenv().SILENT_BRIDGE_RUN_ID ~= myRunId then
+		return false
+	end
+	return true
+end
+
+local REQ_FUNC = (request or http_request or (http and http.request) or (syn and syn.request) or (fluxus and fluxus.request))
+
+-- ============================================================================
+-- Compact Typed SHA-256 + HMAC-SHA256 for Bridge Auth
+-- ============================================================================
+local TWO_32 = 4294967296.0
+
+local K_SHA: { number } = {
+	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+	0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+	0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+	0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+
+local function u32ToBytes(n: number): string
+	return string.char(
+		bit32.band(bit32.rshift(n, 24), 0xFF),
+		bit32.band(bit32.rshift(n, 16), 0xFF),
+		bit32.band(bit32.rshift(n, 8), 0xFF),
+		bit32.band(n, 0xFF)
 	)
 end
 
-local INV_2E32 = 1.0 / 4294967296.0
-local TWO_32 = 4294967296.0
-local DEFAULT_YP_TIDE_WEIGHT = 2812.8
-local WORK_UNIT_SCALE = 10000
+local SHA_H = table.create(8, 0)
+local SHA_W = table.create(64, 0)
+local HMAC_IPAD = table.create(64, "")
+local HMAC_OPAD = table.create(64, "")
 
-local KAT_HEADER_HEX = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
-local KAT_EXPECTED_HEX = "66cdd2fa32fd05c3c2bc8fc44744956c1ab17a929615a4062b7d4cbcf6afca6c"
-
-local IV_SHA256: { number } = {
-	0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-	0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-}
-
-local K_SHA_BUF = buffer.create(256 + 64)
-do
-	local kInit = {
-		0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-		0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-		0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-		0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-		0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-		0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-		0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-		0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-	}
-	for i = 1, 64 do
-		buffer.writeu32(K_SHA_BUF, (i - 1) * 4, kInit[i])
-	end
-end
-
--- ============================================================================
--- Hot Compute Kernels (Placed First for Native CodeGen Priority & L1I Locality)
--- ============================================================================
-local function sha256CompressWordsBuf(H: { number }, WBuf: buffer)
-	local kb = K_SHA_BUF
-	for bo = 64, 252, 4 do
-		local w15 = buffer.readu32(WBuf, bo - 60)
-		local w2 = buffer.readu32(WBuf, bo - 8)
+local function sha256CompressWords(H: { number }, W: { number })
+	for t = 17, 64 do
+		local w15 = W[t - 15]
+		local w2 = W[t - 2]
 		local s0 = bit32.bxor(bit32.rrotate(w15, 7), bit32.rrotate(w15, 18), bit32.rshift(w15, 3))
 		local s1 = bit32.bxor(bit32.rrotate(w2, 17), bit32.rrotate(w2, 19), bit32.rshift(w2, 10))
-		buffer.writeu32(WBuf, bo, buffer.readu32(WBuf, bo - 64) + s0 + buffer.readu32(WBuf, bo - 28) + s1)
+		W[t] = bit32.band(W[t - 16] + s0 + W[t - 7] + s1, 0xFFFFFFFF)
 	end
-
 	local a, b, c, d = H[1], H[2], H[3], H[4]
 	local e, f, g, h = H[5], H[6], H[7], H[8]
-	for bo = 0, 252, 4 do
+	for t = 1, 64 do
 		local S1 = bit32.bxor(bit32.rrotate(e, 6), bit32.rrotate(e, 11), bit32.rrotate(e, 25))
 		local ch = bit32.bxor(g, bit32.band(e, bit32.bxor(f, g)))
-		local temp1 = h + S1 + ch + buffer.readu32(kb, bo) + buffer.readu32(WBuf, bo)
+		local temp1 = h + S1 + ch + K_SHA[t] + W[t]
 		local S0 = bit32.bxor(bit32.rrotate(a, 2), bit32.rrotate(a, 13), bit32.rrotate(a, 22))
 		local maj = bit32.bor(bit32.band(a, b), bit32.band(c, bit32.bor(a, b)))
 		local temp2 = S0 + maj
@@ -75,2692 +171,1807 @@ local function sha256CompressWordsBuf(H: { number }, WBuf: buffer)
 		d, c, b = c, b, a
 		a = temp1 + temp2
 	end
-
-	H[1] = bit32.band(H[1] + a, 0xFFFFFFFF)
-	H[2] = bit32.band(H[2] + b, 0xFFFFFFFF)
-	H[3] = bit32.band(H[3] + c, 0xFFFFFFFF)
-	H[4] = bit32.band(H[4] + d, 0xFFFFFFFF)
-	H[5] = bit32.band(H[5] + e, 0xFFFFFFFF)
-	H[6] = bit32.band(H[6] + f, 0xFFFFFFFF)
-	H[7] = bit32.band(H[7] + g, 0xFFFFFFFF)
-	H[8] = bit32.band(H[8] + h, 0xFFFFFFFF)
+	H[1] = bit32.band(H[1] + a, 0xFFFFFFFF); H[2] = bit32.band(H[2] + b, 0xFFFFFFFF)
+	H[3] = bit32.band(H[3] + c, 0xFFFFFFFF); H[4] = bit32.band(H[4] + d, 0xFFFFFFFF)
+	H[5] = bit32.band(H[5] + e, 0xFFFFFFFF); H[6] = bit32.band(H[6] + f, 0xFFFFFFFF)
+	H[7] = bit32.band(H[7] + g, 0xFFFFFFFF); H[8] = bit32.band(H[8] + h, 0xFFFFFFFF)
 end
 
-local function sha256CompressHdrFirst(H: { number }, hdrWords: { number }, WBuf: buffer)
-	for i = 1, 16 do
-		buffer.writeu32(WBuf, (i - 1) * 4, hdrWords[i])
+local function sha256Raw(msg: string): string
+	local len = #msg
+	local padZero = (56 - ((len + 1) % 64)) % 64
+	local bitLen = len * 8
+	local hi = math.floor(bitLen / TWO_32)
+	local lo = bitLen % TWO_32
+	local padded = msg .. "\128" .. string.rep("\0", padZero) .. u32ToBytes(hi) .. u32ToBytes(lo)
+
+	SHA_H[1], SHA_H[2], SHA_H[3], SHA_H[4] = 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
+	SHA_H[5], SHA_H[6], SHA_H[7], SHA_H[8] = 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+
+	for pos = 1, #padded, 64 do
+		for t = 1, 16 do
+			local o = pos + (t - 1) * 4
+			local b1, b2, b3, b4 = string.byte(padded, o, o + 3)
+			SHA_W[t] = bit32.bor(
+				bit32.bor(bit32.lshift(b1, 24), bit32.lshift(b2, 16)),
+				bit32.bor(bit32.lshift(b3, 8), b4)
+			)
+		end
+		sha256CompressWords(SHA_H, SHA_W)
 	end
-	sha256CompressWordsBuf(H, WBuf)
+
+	return u32ToBytes(SHA_H[1]) .. u32ToBytes(SHA_H[2]) .. u32ToBytes(SHA_H[3]) .. u32ToBytes(SHA_H[4])
+		.. u32ToBytes(SHA_H[5]) .. u32ToBytes(SHA_H[6]) .. u32ToBytes(SHA_H[7]) .. u32ToBytes(SHA_H[8])
 end
 
-local function ypBlockmixPwxform10_r1(
-	X: buffer, offB: number, S0: buffer, S1: buffer, S2: buffer, wByte: number
-): (buffer, buffer, buffer, number)
-	local lastOffB = offB + 64
-	local p1 = buffer.readu32(X, lastOffB); local p2 = buffer.readu32(X, lastOffB + 4); local p3 = buffer.readu32(X, lastOffB + 8); local p4 = buffer.readu32(X, lastOffB + 12)
-	local p5 = buffer.readu32(X, lastOffB + 16); local p6 = buffer.readu32(X, lastOffB + 20); local p7 = buffer.readu32(X, lastOffB + 24); local p8 = buffer.readu32(X, lastOffB + 28)
-	local p9 = buffer.readu32(X, lastOffB + 32); local p10 = buffer.readu32(X, lastOffB + 36); local p11 = buffer.readu32(X, lastOffB + 40); local p12 = buffer.readu32(X, lastOffB + 44)
-	local p13 = buffer.readu32(X, lastOffB + 48); local p14 = buffer.readu32(X, lastOffB + 52); local p15 = buffer.readu32(X, lastOffB + 56); local p16 = buffer.readu32(X, lastOffB + 60)
-	for blk = 0, 1 do
-		local bo = offB + blk * 64
-		p1 = bit32.bxor(p1, buffer.readu32(X, bo)); p2 = bit32.bxor(p2, buffer.readu32(X, bo + 4))
-		p3 = bit32.bxor(p3, buffer.readu32(X, bo + 8)); p4 = bit32.bxor(p4, buffer.readu32(X, bo + 12))
-		p5 = bit32.bxor(p5, buffer.readu32(X, bo + 16)); p6 = bit32.bxor(p6, buffer.readu32(X, bo + 20))
-		p7 = bit32.bxor(p7, buffer.readu32(X, bo + 24)); p8 = bit32.bxor(p8, buffer.readu32(X, bo + 28))
-		p9 = bit32.bxor(p9, buffer.readu32(X, bo + 32)); p10 = bit32.bxor(p10, buffer.readu32(X, bo + 36))
-		p11 = bit32.bxor(p11, buffer.readu32(X, bo + 40)); p12 = bit32.bxor(p12, buffer.readu32(X, bo + 44))
-		p13 = bit32.bxor(p13, buffer.readu32(X, bo + 48)); p14 = bit32.bxor(p14, buffer.readu32(X, bo + 52))
-		p15 = bit32.bxor(p15, buffer.readu32(X, bo + 56)); p16 = bit32.bxor(p16, buffer.readu32(X, bo + 60))
-		local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-		s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-		xh0 = bit32.band(p2, 0xFFFF)
-		q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p4, 0xFFFF)
-		q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-		s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-		xh0 = bit32.band(p6, 0xFFFF)
-		q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p8, 0xFFFF)
-		q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-		s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-		xh0 = bit32.band(p10, 0xFFFF)
-		q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p12, 0xFFFF)
-		q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-		s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-		xh0 = bit32.band(p14, 0xFFFF)
-		q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p16, 0xFFFF)
-		q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-		local wR = wByte + 32
-		for _ = 1, 2 do
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wR, p1); buffer.writeu32(S0, wR + 4, p2); buffer.writeu32(S0, wR + 8, p3); buffer.writeu32(S0, wR + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wR, p5); buffer.writeu32(S1, wR + 4, p6); buffer.writeu32(S1, wR + 8, p7); buffer.writeu32(S1, wR + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			wR = wR + 16
-		end
-		S0, S1, S2 = S2, S0, S1
-		wByte = bit32.band(wByte + 64, 32767)
-		if blk == 0 then
-			buffer.writeu32(X, bo, p1); buffer.writeu32(X, bo + 4, p2); buffer.writeu32(X, bo + 8, p3); buffer.writeu32(X, bo + 12, p4)
-			buffer.writeu32(X, bo + 16, p5); buffer.writeu32(X, bo + 20, p6); buffer.writeu32(X, bo + 24, p7); buffer.writeu32(X, bo + 28, p8)
-			buffer.writeu32(X, bo + 32, p9); buffer.writeu32(X, bo + 36, p10); buffer.writeu32(X, bo + 40, p11); buffer.writeu32(X, bo + 44, p12)
-			buffer.writeu32(X, bo + 48, p13); buffer.writeu32(X, bo + 52, p14); buffer.writeu32(X, bo + 56, p15); buffer.writeu32(X, bo + 60, p16)
-		end
+local function sha256Hex(msg: string): string
+	local raw = sha256Raw(msg)
+	local out = table.create(32)
+	for i = 1, 32 do
+		out[i] = string.format("%02x", string.byte(raw, i))
 	end
-	local x0, x1, x2, x3   = p1,  p14, p11, p8
-	local x4, x5, x6, x7   = p5,  p2,  p15, p12
-	local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-	local x12, x13, x14, x15 = p13, p10,  p7,  p4
-	x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-	x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-	x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-	x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-	x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-	x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-	x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-	x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-	x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-	x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-	x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-	x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-	x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-	x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-	x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-	x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-	p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-	p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-	p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-	p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-	buffer.writeu32(X, lastOffB, p1); buffer.writeu32(X, lastOffB + 4, p2); buffer.writeu32(X, lastOffB + 8, p3); buffer.writeu32(X, lastOffB + 12, p4)
-	buffer.writeu32(X, lastOffB + 16, p5); buffer.writeu32(X, lastOffB + 20, p6); buffer.writeu32(X, lastOffB + 24, p7); buffer.writeu32(X, lastOffB + 28, p8)
-	buffer.writeu32(X, lastOffB + 32, p9); buffer.writeu32(X, lastOffB + 36, p10); buffer.writeu32(X, lastOffB + 40, p11); buffer.writeu32(X, lastOffB + 44, p12)
-	buffer.writeu32(X, lastOffB + 48, p13); buffer.writeu32(X, lastOffB + 52, p14); buffer.writeu32(X, lastOffB + 56, p15); buffer.writeu32(X, lastOffB + 60, p16)
-	return S0, S1, S2, wByte
+	return table.concat(out)
 end
 
-local function ypBlockmixPwxform10_r8_plain(
-	V: buffer, inBase: number, outBase: number, S0: buffer, S1: buffer, S2: buffer, wByte: number
-): (buffer, buffer, buffer, number)
-	local p1 = buffer.readu32(V, inBase + 960); local p2 = buffer.readu32(V, inBase + 960 + 4); local p3 = buffer.readu32(V, inBase + 960 + 8); local p4 = buffer.readu32(V, inBase + 960 + 12)
-	local p5 = buffer.readu32(V, inBase + 960 + 16); local p6 = buffer.readu32(V, inBase + 960 + 20); local p7 = buffer.readu32(V, inBase + 960 + 24); local p8 = buffer.readu32(V, inBase + 960 + 28)
-	local p9 = buffer.readu32(V, inBase + 960 + 32); local p10 = buffer.readu32(V, inBase + 960 + 36); local p11 = buffer.readu32(V, inBase + 960 + 40); local p12 = buffer.readu32(V, inBase + 960 + 44)
-	local p13 = buffer.readu32(V, inBase + 960 + 48); local p14 = buffer.readu32(V, inBase + 960 + 52); local p15 = buffer.readu32(V, inBase + 960 + 56); local p16 = buffer.readu32(V, inBase + 960 + 60)
-	for blk = 0, 15 do
-		local bo = blk * 64
-		local io = inBase + bo
-		local oo = outBase + bo
-		p1 = bit32.bxor(p1, buffer.readu32(V, io)); p2 = bit32.bxor(p2, buffer.readu32(V, io + 4))
-		p3 = bit32.bxor(p3, buffer.readu32(V, io + 8)); p4 = bit32.bxor(p4, buffer.readu32(V, io + 12))
-		p5 = bit32.bxor(p5, buffer.readu32(V, io + 16)); p6 = bit32.bxor(p6, buffer.readu32(V, io + 20))
-		p7 = bit32.bxor(p7, buffer.readu32(V, io + 24)); p8 = bit32.bxor(p8, buffer.readu32(V, io + 28))
-		p9 = bit32.bxor(p9, buffer.readu32(V, io + 32)); p10 = bit32.bxor(p10, buffer.readu32(V, io + 36))
-		p11 = bit32.bxor(p11, buffer.readu32(V, io + 40)); p12 = bit32.bxor(p12, buffer.readu32(V, io + 44))
-		p13 = bit32.bxor(p13, buffer.readu32(V, io + 48)); p14 = bit32.bxor(p14, buffer.readu32(V, io + 52))
-		p15 = bit32.bxor(p15, buffer.readu32(V, io + 56)); p16 = bit32.bxor(p16, buffer.readu32(V, io + 60))
-		local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-		s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-		xh0 = bit32.band(p2, 0xFFFF)
-		q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p4, 0xFFFF)
-		q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-		s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-		xh0 = bit32.band(p6, 0xFFFF)
-		q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p8, 0xFFFF)
-		q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-		s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-		xh0 = bit32.band(p10, 0xFFFF)
-		q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p12, 0xFFFF)
-		q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-		s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-		xh0 = bit32.band(p14, 0xFFFF)
-		q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p16, 0xFFFF)
-		q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-		local wR = wByte + 32
-		for _ = 1, 2 do
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wR, p1); buffer.writeu32(S0, wR + 4, p2); buffer.writeu32(S0, wR + 8, p3); buffer.writeu32(S0, wR + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wR, p5); buffer.writeu32(S1, wR + 4, p6); buffer.writeu32(S1, wR + 8, p7); buffer.writeu32(S1, wR + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			wR = wR + 16
-		end
-		S0, S1, S2 = S2, S0, S1
-		wByte = bit32.band(wByte + 64, 32767)
-		if blk < 15 then
-			buffer.writeu32(V, oo, p1); buffer.writeu32(V, oo + 4, p2); buffer.writeu32(V, oo + 8, p3); buffer.writeu32(V, oo + 12, p4)
-			buffer.writeu32(V, oo + 16, p5); buffer.writeu32(V, oo + 20, p6); buffer.writeu32(V, oo + 24, p7); buffer.writeu32(V, oo + 28, p8)
-			buffer.writeu32(V, oo + 32, p9); buffer.writeu32(V, oo + 36, p10); buffer.writeu32(V, oo + 40, p11); buffer.writeu32(V, oo + 44, p12)
-			buffer.writeu32(V, oo + 48, p13); buffer.writeu32(V, oo + 52, p14); buffer.writeu32(V, oo + 56, p15); buffer.writeu32(V, oo + 60, p16)
-		end
+local function hmacSha256Hex(key: string, msg: string): string
+	if #key > 64 then
+		key = sha256Raw(key)
 	end
-	local x0, x1, x2, x3   = p1,  p14, p11, p8
-	local x4, x5, x6, x7   = p5,  p2,  p15, p12
-	local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-	local x12, x13, x14, x15 = p13, p10,  p7,  p4
-	x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-	x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-	x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-	x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-	x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-	x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-	x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-	x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-	x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-	x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-	x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-	x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-	x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-	x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-	x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-	x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-	p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-	p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-	p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-	p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-	buffer.writeu32(V, outBase + 960, p1); buffer.writeu32(V, outBase + 960 + 4, p2); buffer.writeu32(V, outBase + 960 + 8, p3); buffer.writeu32(V, outBase + 960 + 12, p4)
-	buffer.writeu32(V, outBase + 960 + 16, p5); buffer.writeu32(V, outBase + 960 + 20, p6); buffer.writeu32(V, outBase + 960 + 24, p7); buffer.writeu32(V, outBase + 960 + 28, p8)
-	buffer.writeu32(V, outBase + 960 + 32, p9); buffer.writeu32(V, outBase + 960 + 36, p10); buffer.writeu32(V, outBase + 960 + 40, p11); buffer.writeu32(V, outBase + 960 + 44, p12)
-	buffer.writeu32(V, outBase + 960 + 48, p13); buffer.writeu32(V, outBase + 960 + 52, p14); buffer.writeu32(V, outBase + 960 + 56, p15); buffer.writeu32(V, outBase + 960 + 60, p16)
-	return S0, S1, S2, wByte
+	local kLen = #key
+	for i = 1, kLen do
+		local kb = string.byte(key, i)
+		HMAC_IPAD[i] = string.char(bit32.bxor(kb, 0x36))
+		HMAC_OPAD[i] = string.char(bit32.bxor(kb, 0x5c))
+	end
+	for i = kLen + 1, 64 do
+		HMAC_IPAD[i] = "6"
+		HMAC_OPAD[i] = "\\"
+	end
+	local inner = sha256Raw(table.concat(HMAC_IPAD) .. msg)
+	local raw = sha256Raw(table.concat(HMAC_OPAD) .. inner)
+	local out = table.create(32)
+	for i = 1, 32 do
+		out[i] = string.format("%02x", string.byte(raw, i))
+	end
+	return table.concat(out)
 end
 
-local function runPhase2Slice(
-	S0: buffer, S1: buffer, S2: buffer, X1: buffer,
-	ypStep: number, stepEnd: number, pow2: number, mask: number
-): (number, number)
-	local curStep = ypStep
-	local t1 = buffer.readu32(X1, 64); local t2 = buffer.readu32(X1, 64 + 4); local t3 = buffer.readu32(X1, 64 + 8); local t4 = buffer.readu32(X1, 64 + 12)
-	local t5 = buffer.readu32(X1, 64 + 16); local t6 = buffer.readu32(X1, 64 + 20); local t7 = buffer.readu32(X1, 64 + 24); local t8 = buffer.readu32(X1, 64 + 28)
-	local t9 = buffer.readu32(X1, 64 + 32); local t10 = buffer.readu32(X1, 64 + 36); local t11 = buffer.readu32(X1, 64 + 40); local t12 = buffer.readu32(X1, 64 + 44)
-	local t13 = buffer.readu32(X1, 64 + 48); local t14 = buffer.readu32(X1, 64 + 52); local t15 = buffer.readu32(X1, 64 + 56); local t16 = buffer.readu32(X1, 64 + 60)
-	while curStep <= stepEnd do
-		while (pow2 * 2) <= curStep do
-			pow2 = pow2 * 2
-			mask = pow2 - 1
-		end
-		local segEnd = (curStep < 2) and curStep or math.min(stepEnd, pow2 * 2 - 1)
-		local dstS = (curStep < 256) and S0 or ((curStep < 512) and S1 or S2)
-		for step = curStep, segEnd do
-			buffer.copy(dstS, bit32.band(step, 255) * 128, X1, 0, 128)
-			if step > 1 then
-				local j = bit32.band(t1, mask) + (step - pow2)
-				local srcS = (j < 256) and S0 or ((j < 512) and S1 or S2)
-				local jb = bit32.band(j, 255) * 128
-				t1 = bit32.bxor(t1, buffer.readu32(srcS, jb + 64)); t2 = bit32.bxor(t2, buffer.readu32(srcS, jb + 64 + 4))
-				t3 = bit32.bxor(t3, buffer.readu32(srcS, jb + 64 + 8)); t4 = bit32.bxor(t4, buffer.readu32(srcS, jb + 64 + 12))
-				t5 = bit32.bxor(t5, buffer.readu32(srcS, jb + 64 + 16)); t6 = bit32.bxor(t6, buffer.readu32(srcS, jb + 64 + 20))
-				t7 = bit32.bxor(t7, buffer.readu32(srcS, jb + 64 + 24)); t8 = bit32.bxor(t8, buffer.readu32(srcS, jb + 64 + 28))
-				t9 = bit32.bxor(t9, buffer.readu32(srcS, jb + 64 + 32)); t10 = bit32.bxor(t10, buffer.readu32(srcS, jb + 64 + 36))
-				t11 = bit32.bxor(t11, buffer.readu32(srcS, jb + 64 + 40)); t12 = bit32.bxor(t12, buffer.readu32(srcS, jb + 64 + 44))
-				t13 = bit32.bxor(t13, buffer.readu32(srcS, jb + 64 + 48)); t14 = bit32.bxor(t14, buffer.readu32(srcS, jb + 64 + 52))
-				t15 = bit32.bxor(t15, buffer.readu32(srcS, jb + 64 + 56)); t16 = bit32.bxor(t16, buffer.readu32(srcS, jb + 64 + 60))
-				t1 = bit32.bxor(t1, buffer.readu32(X1, 0), buffer.readu32(srcS, jb))
-				t2 = bit32.bxor(t2, buffer.readu32(X1, 0 + 4), buffer.readu32(srcS, jb + 4))
-				t3 = bit32.bxor(t3, buffer.readu32(X1, 0 + 8), buffer.readu32(srcS, jb + 8))
-				t4 = bit32.bxor(t4, buffer.readu32(X1, 0 + 12), buffer.readu32(srcS, jb + 12))
-				t5 = bit32.bxor(t5, buffer.readu32(X1, 0 + 16), buffer.readu32(srcS, jb + 16))
-				t6 = bit32.bxor(t6, buffer.readu32(X1, 0 + 20), buffer.readu32(srcS, jb + 20))
-				t7 = bit32.bxor(t7, buffer.readu32(X1, 0 + 24), buffer.readu32(srcS, jb + 24))
-				t8 = bit32.bxor(t8, buffer.readu32(X1, 0 + 28), buffer.readu32(srcS, jb + 28))
-				t9 = bit32.bxor(t9, buffer.readu32(X1, 0 + 32), buffer.readu32(srcS, jb + 32))
-				t10 = bit32.bxor(t10, buffer.readu32(X1, 0 + 36), buffer.readu32(srcS, jb + 36))
-				t11 = bit32.bxor(t11, buffer.readu32(X1, 0 + 40), buffer.readu32(srcS, jb + 40))
-				t12 = bit32.bxor(t12, buffer.readu32(X1, 0 + 44), buffer.readu32(srcS, jb + 44))
-				t13 = bit32.bxor(t13, buffer.readu32(X1, 0 + 48), buffer.readu32(srcS, jb + 48))
-				t14 = bit32.bxor(t14, buffer.readu32(X1, 0 + 52), buffer.readu32(srcS, jb + 52))
-				t15 = bit32.bxor(t15, buffer.readu32(X1, 0 + 56), buffer.readu32(srcS, jb + 56))
-				t16 = bit32.bxor(t16, buffer.readu32(X1, 0 + 60), buffer.readu32(srcS, jb + 60))
-				local x0, x1, x2, x3   = t1,  t14, t11, t8
-				local x4, x5, x6, x7   = t5,  t2,  t15, t12
-				local x8, x9, x10, x11 = t9,  t6,  t3,  t16
-				local x12, x13, x14, x15 = t13, t10,  t7,  t4
-				x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-				x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-				x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-				x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-				x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-				x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-				x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-				x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-				t1 = bit32.band(t1 + x0, 0xFFFFFFFF); t2 = bit32.band(t2 + x5, 0xFFFFFFFF); t3 = bit32.band(t3 + x10, 0xFFFFFFFF); t4 = bit32.band(t4 + x15, 0xFFFFFFFF)
-				t5 = bit32.band(t5 + x4, 0xFFFFFFFF); t6 = bit32.band(t6 + x9, 0xFFFFFFFF); t7 = bit32.band(t7 + x14, 0xFFFFFFFF); t8 = bit32.band(t8 + x3, 0xFFFFFFFF)
-				t9 = bit32.band(t9 + x8, 0xFFFFFFFF); t10 = bit32.band(t10 + x13, 0xFFFFFFFF); t11 = bit32.band(t11 + x2, 0xFFFFFFFF); t12 = bit32.band(t12 + x7, 0xFFFFFFFF)
-				t13 = bit32.band(t13 + x12, 0xFFFFFFFF); t14 = bit32.band(t14 + x1, 0xFFFFFFFF); t15 = bit32.band(t15 + x6, 0xFFFFFFFF); t16 = bit32.band(t16 + x11, 0xFFFFFFFF)
-				buffer.writeu32(X1, 0, t1); buffer.writeu32(X1, 0 + 4, t2); buffer.writeu32(X1, 0 + 8, t3); buffer.writeu32(X1, 0 + 12, t4)
-				buffer.writeu32(X1, 0 + 16, t5); buffer.writeu32(X1, 0 + 20, t6); buffer.writeu32(X1, 0 + 24, t7); buffer.writeu32(X1, 0 + 28, t8)
-				buffer.writeu32(X1, 0 + 32, t9); buffer.writeu32(X1, 0 + 36, t10); buffer.writeu32(X1, 0 + 40, t11); buffer.writeu32(X1, 0 + 44, t12)
-				buffer.writeu32(X1, 0 + 48, t13); buffer.writeu32(X1, 0 + 52, t14); buffer.writeu32(X1, 0 + 56, t15); buffer.writeu32(X1, 0 + 60, t16)
-				t1 = bit32.bxor(t1, buffer.readu32(X1, 64), buffer.readu32(srcS, jb + 64))
-				t2 = bit32.bxor(t2, buffer.readu32(X1, 64 + 4), buffer.readu32(srcS, jb + 64 + 4))
-				t3 = bit32.bxor(t3, buffer.readu32(X1, 64 + 8), buffer.readu32(srcS, jb + 64 + 8))
-				t4 = bit32.bxor(t4, buffer.readu32(X1, 64 + 12), buffer.readu32(srcS, jb + 64 + 12))
-				t5 = bit32.bxor(t5, buffer.readu32(X1, 64 + 16), buffer.readu32(srcS, jb + 64 + 16))
-				t6 = bit32.bxor(t6, buffer.readu32(X1, 64 + 20), buffer.readu32(srcS, jb + 64 + 20))
-				t7 = bit32.bxor(t7, buffer.readu32(X1, 64 + 24), buffer.readu32(srcS, jb + 64 + 24))
-				t8 = bit32.bxor(t8, buffer.readu32(X1, 64 + 28), buffer.readu32(srcS, jb + 64 + 28))
-				t9 = bit32.bxor(t9, buffer.readu32(X1, 64 + 32), buffer.readu32(srcS, jb + 64 + 32))
-				t10 = bit32.bxor(t10, buffer.readu32(X1, 64 + 36), buffer.readu32(srcS, jb + 64 + 36))
-				t11 = bit32.bxor(t11, buffer.readu32(X1, 64 + 40), buffer.readu32(srcS, jb + 64 + 40))
-				t12 = bit32.bxor(t12, buffer.readu32(X1, 64 + 44), buffer.readu32(srcS, jb + 64 + 44))
-				t13 = bit32.bxor(t13, buffer.readu32(X1, 64 + 48), buffer.readu32(srcS, jb + 64 + 48))
-				t14 = bit32.bxor(t14, buffer.readu32(X1, 64 + 52), buffer.readu32(srcS, jb + 64 + 52))
-				t15 = bit32.bxor(t15, buffer.readu32(X1, 64 + 56), buffer.readu32(srcS, jb + 64 + 56))
-				t16 = bit32.bxor(t16, buffer.readu32(X1, 64 + 60), buffer.readu32(srcS, jb + 64 + 60))
-				local x0, x1, x2, x3   = t1,  t14, t11, t8
-				local x4, x5, x6, x7   = t5,  t2,  t15, t12
-				local x8, x9, x10, x11 = t9,  t6,  t3,  t16
-				local x12, x13, x14, x15 = t13, t10,  t7,  t4
-				x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-				x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-				x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-				x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-				x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-				x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-				x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-				x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-				t1 = bit32.band(t1 + x0, 0xFFFFFFFF); t2 = bit32.band(t2 + x5, 0xFFFFFFFF); t3 = bit32.band(t3 + x10, 0xFFFFFFFF); t4 = bit32.band(t4 + x15, 0xFFFFFFFF)
-				t5 = bit32.band(t5 + x4, 0xFFFFFFFF); t6 = bit32.band(t6 + x9, 0xFFFFFFFF); t7 = bit32.band(t7 + x14, 0xFFFFFFFF); t8 = bit32.band(t8 + x3, 0xFFFFFFFF)
-				t9 = bit32.band(t9 + x8, 0xFFFFFFFF); t10 = bit32.band(t10 + x13, 0xFFFFFFFF); t11 = bit32.band(t11 + x2, 0xFFFFFFFF); t12 = bit32.band(t12 + x7, 0xFFFFFFFF)
-				t13 = bit32.band(t13 + x12, 0xFFFFFFFF); t14 = bit32.band(t14 + x1, 0xFFFFFFFF); t15 = bit32.band(t15 + x6, 0xFFFFFFFF); t16 = bit32.band(t16 + x11, 0xFFFFFFFF)
-				buffer.writeu32(X1, 64, t1); buffer.writeu32(X1, 64 + 4, t2); buffer.writeu32(X1, 64 + 8, t3); buffer.writeu32(X1, 64 + 12, t4)
-				buffer.writeu32(X1, 64 + 16, t5); buffer.writeu32(X1, 64 + 20, t6); buffer.writeu32(X1, 64 + 24, t7); buffer.writeu32(X1, 64 + 28, t8)
-				buffer.writeu32(X1, 64 + 32, t9); buffer.writeu32(X1, 64 + 36, t10); buffer.writeu32(X1, 64 + 40, t11); buffer.writeu32(X1, 64 + 44, t12)
-				buffer.writeu32(X1, 64 + 48, t13); buffer.writeu32(X1, 64 + 52, t14); buffer.writeu32(X1, 64 + 56, t15); buffer.writeu32(X1, 64 + 60, t16)
-			else
-				t1 = bit32.bxor(t1, buffer.readu32(X1, 0)); t2 = bit32.bxor(t2, buffer.readu32(X1, 0 + 4))
-				t3 = bit32.bxor(t3, buffer.readu32(X1, 0 + 8)); t4 = bit32.bxor(t4, buffer.readu32(X1, 0 + 12))
-				t5 = bit32.bxor(t5, buffer.readu32(X1, 0 + 16)); t6 = bit32.bxor(t6, buffer.readu32(X1, 0 + 20))
-				t7 = bit32.bxor(t7, buffer.readu32(X1, 0 + 24)); t8 = bit32.bxor(t8, buffer.readu32(X1, 0 + 28))
-				t9 = bit32.bxor(t9, buffer.readu32(X1, 0 + 32)); t10 = bit32.bxor(t10, buffer.readu32(X1, 0 + 36))
-				t11 = bit32.bxor(t11, buffer.readu32(X1, 0 + 40)); t12 = bit32.bxor(t12, buffer.readu32(X1, 0 + 44))
-				t13 = bit32.bxor(t13, buffer.readu32(X1, 0 + 48)); t14 = bit32.bxor(t14, buffer.readu32(X1, 0 + 52))
-				t15 = bit32.bxor(t15, buffer.readu32(X1, 0 + 56)); t16 = bit32.bxor(t16, buffer.readu32(X1, 0 + 60))
-				local x0, x1, x2, x3   = t1,  t14, t11, t8
-				local x4, x5, x6, x7   = t5,  t2,  t15, t12
-				local x8, x9, x10, x11 = t9,  t6,  t3,  t16
-				local x12, x13, x14, x15 = t13, t10,  t7,  t4
-				x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-				x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-				x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-				x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-				x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-				x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-				x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-				x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-				t1 = bit32.band(t1 + x0, 0xFFFFFFFF); t2 = bit32.band(t2 + x5, 0xFFFFFFFF); t3 = bit32.band(t3 + x10, 0xFFFFFFFF); t4 = bit32.band(t4 + x15, 0xFFFFFFFF)
-				t5 = bit32.band(t5 + x4, 0xFFFFFFFF); t6 = bit32.band(t6 + x9, 0xFFFFFFFF); t7 = bit32.band(t7 + x14, 0xFFFFFFFF); t8 = bit32.band(t8 + x3, 0xFFFFFFFF)
-				t9 = bit32.band(t9 + x8, 0xFFFFFFFF); t10 = bit32.band(t10 + x13, 0xFFFFFFFF); t11 = bit32.band(t11 + x2, 0xFFFFFFFF); t12 = bit32.band(t12 + x7, 0xFFFFFFFF)
-				t13 = bit32.band(t13 + x12, 0xFFFFFFFF); t14 = bit32.band(t14 + x1, 0xFFFFFFFF); t15 = bit32.band(t15 + x6, 0xFFFFFFFF); t16 = bit32.band(t16 + x11, 0xFFFFFFFF)
-				buffer.writeu32(X1, 0, t1); buffer.writeu32(X1, 0 + 4, t2); buffer.writeu32(X1, 0 + 8, t3); buffer.writeu32(X1, 0 + 12, t4)
-				buffer.writeu32(X1, 0 + 16, t5); buffer.writeu32(X1, 0 + 20, t6); buffer.writeu32(X1, 0 + 24, t7); buffer.writeu32(X1, 0 + 28, t8)
-				buffer.writeu32(X1, 0 + 32, t9); buffer.writeu32(X1, 0 + 36, t10); buffer.writeu32(X1, 0 + 40, t11); buffer.writeu32(X1, 0 + 44, t12)
-				buffer.writeu32(X1, 0 + 48, t13); buffer.writeu32(X1, 0 + 52, t14); buffer.writeu32(X1, 0 + 56, t15); buffer.writeu32(X1, 0 + 60, t16)
-				t1 = bit32.bxor(t1, buffer.readu32(X1, 64)); t2 = bit32.bxor(t2, buffer.readu32(X1, 64 + 4))
-				t3 = bit32.bxor(t3, buffer.readu32(X1, 64 + 8)); t4 = bit32.bxor(t4, buffer.readu32(X1, 64 + 12))
-				t5 = bit32.bxor(t5, buffer.readu32(X1, 64 + 16)); t6 = bit32.bxor(t6, buffer.readu32(X1, 64 + 20))
-				t7 = bit32.bxor(t7, buffer.readu32(X1, 64 + 24)); t8 = bit32.bxor(t8, buffer.readu32(X1, 64 + 28))
-				t9 = bit32.bxor(t9, buffer.readu32(X1, 64 + 32)); t10 = bit32.bxor(t10, buffer.readu32(X1, 64 + 36))
-				t11 = bit32.bxor(t11, buffer.readu32(X1, 64 + 40)); t12 = bit32.bxor(t12, buffer.readu32(X1, 64 + 44))
-				t13 = bit32.bxor(t13, buffer.readu32(X1, 64 + 48)); t14 = bit32.bxor(t14, buffer.readu32(X1, 64 + 52))
-				t15 = bit32.bxor(t15, buffer.readu32(X1, 64 + 56)); t16 = bit32.bxor(t16, buffer.readu32(X1, 64 + 60))
-				local x0, x1, x2, x3   = t1,  t14, t11, t8
-				local x4, x5, x6, x7   = t5,  t2,  t15, t12
-				local x8, x9, x10, x11 = t9,  t6,  t3,  t16
-				local x12, x13, x14, x15 = t13, t10,  t7,  t4
-				x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-				x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-				x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-				x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-				x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-				x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-				x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-				x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-				x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-				x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-				x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-				x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-				t1 = bit32.band(t1 + x0, 0xFFFFFFFF); t2 = bit32.band(t2 + x5, 0xFFFFFFFF); t3 = bit32.band(t3 + x10, 0xFFFFFFFF); t4 = bit32.band(t4 + x15, 0xFFFFFFFF)
-				t5 = bit32.band(t5 + x4, 0xFFFFFFFF); t6 = bit32.band(t6 + x9, 0xFFFFFFFF); t7 = bit32.band(t7 + x14, 0xFFFFFFFF); t8 = bit32.band(t8 + x3, 0xFFFFFFFF)
-				t9 = bit32.band(t9 + x8, 0xFFFFFFFF); t10 = bit32.band(t10 + x13, 0xFFFFFFFF); t11 = bit32.band(t11 + x2, 0xFFFFFFFF); t12 = bit32.band(t12 + x7, 0xFFFFFFFF)
-				t13 = bit32.band(t13 + x12, 0xFFFFFFFF); t14 = bit32.band(t14 + x1, 0xFFFFFFFF); t15 = bit32.band(t15 + x6, 0xFFFFFFFF); t16 = bit32.band(t16 + x11, 0xFFFFFFFF)
-				buffer.writeu32(X1, 64, t1); buffer.writeu32(X1, 64 + 4, t2); buffer.writeu32(X1, 64 + 8, t3); buffer.writeu32(X1, 64 + 12, t4)
-				buffer.writeu32(X1, 64 + 16, t5); buffer.writeu32(X1, 64 + 20, t6); buffer.writeu32(X1, 64 + 24, t7); buffer.writeu32(X1, 64 + 28, t8)
-				buffer.writeu32(X1, 64 + 32, t9); buffer.writeu32(X1, 64 + 36, t10); buffer.writeu32(X1, 64 + 40, t11); buffer.writeu32(X1, 64 + 44, t12)
-				buffer.writeu32(X1, 64 + 48, t13); buffer.writeu32(X1, 64 + 52, t14); buffer.writeu32(X1, 64 + 56, t15); buffer.writeu32(X1, 64 + 60, t16)
-			end
-		end
-		curStep = segEnd + 1
+-- ============================================================================
+-- Delta Executor Hardware / Thermal Optimization (Prevents Big-Core Throttling)
+-- ============================================================================
+local function applyDeltaHardwareTuning()
+	if CONFIG.Disable3DRendering then
+		pcall(function()
+			RunService:Set3dRenderingEnabled(false)
+		end)
 	end
-	return pow2, mask
+	if CONFIG.StripEffectsForThermals then
+		pcall(function()
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		end)
+		pcall(function()
+			Lighting.GlobalShadows = false
+			Lighting.FogEnd = 100
+		end)
+	end
+	if type(setfpscap) == "function" and CONFIG.ExecutorFpsCap > 0 then
+		pcall(setfpscap, CONFIG.ExecutorFpsCap)
+	end
 end
 
-local function runPhase3SliceLoop(
-	V: buffer, S0: buffer, S1: buffer, S2: buffer,
-	ypStep: number, stepEnd: number, pow2: number, mask: number, wByte: number
-): (number, number, buffer, buffer, buffer, number)
-	local curStep = ypStep
-	while curStep <= stepEnd and curStep < 2 do
-		S0, S1, S2, wByte = ypBlockmixPwxform10_r8_plain(V, curStep * 1024, (curStep + 1) * 1024, S0, S1, S2, wByte)
-		curStep = curStep + 1
-	end
-	if curStep > stepEnd then
-		return pow2, mask, S0, S1, S2, wByte
-	end
+-- ============================================================================
+-- Persistent Device Identity + Client JSON Profile Storage
+-- ============================================================================
+local DEVICE_ID_FILE = "ds_bridge_device_id.txt"
+local deviceType = (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled) and "MOB" or "PC"
+local deviceId: string
 
-	local p1 = buffer.readu32(V, curStep * 1024 + 960); local p2 = buffer.readu32(V, curStep * 1024 + 960 + 4); local p3 = buffer.readu32(V, curStep * 1024 + 960 + 8); local p4 = buffer.readu32(V, curStep * 1024 + 960 + 12)
-	local p5 = buffer.readu32(V, curStep * 1024 + 960 + 16); local p6 = buffer.readu32(V, curStep * 1024 + 960 + 20); local p7 = buffer.readu32(V, curStep * 1024 + 960 + 24); local p8 = buffer.readu32(V, curStep * 1024 + 960 + 28)
-	local p9 = buffer.readu32(V, curStep * 1024 + 960 + 32); local p10 = buffer.readu32(V, curStep * 1024 + 960 + 36); local p11 = buffer.readu32(V, curStep * 1024 + 960 + 40); local p12 = buffer.readu32(V, curStep * 1024 + 960 + 44)
-	local p13 = buffer.readu32(V, curStep * 1024 + 960 + 48); local p14 = buffer.readu32(V, curStep * 1024 + 960 + 52); local p15 = buffer.readu32(V, curStep * 1024 + 960 + 56); local p16 = buffer.readu32(V, curStep * 1024 + 960 + 60)
-
-	while curStep <= stepEnd do
-		while (pow2 * 2) <= curStep do
-			pow2 = pow2 * 2
-			mask = pow2 - 1
+if getgenv and type(getgenv().SILENT_DEVICE_ID) == "string" and getgenv().SILENT_DEVICE_ID ~= "" then
+	deviceId = getgenv().SILENT_DEVICE_ID
+else
+	local okFile, savedId = pcall(function()
+		if type(isfile) == "function" and type(readfile) == "function" and isfile(DEVICE_ID_FILE) then
+			return trimStr(readfile(DEVICE_ID_FILE)):gsub("[^%w_%.%-:]", ""):sub(1, 48)
 		end
-		local segEnd = math.min(stepEnd, pow2 * 2 - 1)
-		for step = curStep, segEnd do
-			local inBase = step * 1024
-			local outBase = inBase + 1024
-			local jbase = (bit32.band(p1, mask) + (step - pow2)) * 1024
-			p1 = bit32.bxor(p1, buffer.readu32(V, jbase + 960)); p2 = bit32.bxor(p2, buffer.readu32(V, jbase + 960 + 4))
-			p3 = bit32.bxor(p3, buffer.readu32(V, jbase + 960 + 8)); p4 = bit32.bxor(p4, buffer.readu32(V, jbase + 960 + 12))
-			p5 = bit32.bxor(p5, buffer.readu32(V, jbase + 960 + 16)); p6 = bit32.bxor(p6, buffer.readu32(V, jbase + 960 + 20))
-			p7 = bit32.bxor(p7, buffer.readu32(V, jbase + 960 + 24)); p8 = bit32.bxor(p8, buffer.readu32(V, jbase + 960 + 28))
-			p9 = bit32.bxor(p9, buffer.readu32(V, jbase + 960 + 32)); p10 = bit32.bxor(p10, buffer.readu32(V, jbase + 960 + 36))
-			p11 = bit32.bxor(p11, buffer.readu32(V, jbase + 960 + 40)); p12 = bit32.bxor(p12, buffer.readu32(V, jbase + 960 + 44))
-			p13 = bit32.bxor(p13, buffer.readu32(V, jbase + 960 + 48)); p14 = bit32.bxor(p14, buffer.readu32(V, jbase + 960 + 52))
-			p15 = bit32.bxor(p15, buffer.readu32(V, jbase + 960 + 56)); p16 = bit32.bxor(p16, buffer.readu32(V, jbase + 960 + 60))
-
-			for blk = 0, 15 do
-				local bo = blk * 64
-				local io = inBase + bo
-				local vo = jbase + bo
-				local oo = outBase + bo
-				p1 = bit32.bxor(p1, buffer.readu32(V, io), buffer.readu32(V, vo))
-				p2 = bit32.bxor(p2, buffer.readu32(V, io + 4), buffer.readu32(V, vo + 4))
-				p3 = bit32.bxor(p3, buffer.readu32(V, io + 8), buffer.readu32(V, vo + 8))
-				p4 = bit32.bxor(p4, buffer.readu32(V, io + 12), buffer.readu32(V, vo + 12))
-				p5 = bit32.bxor(p5, buffer.readu32(V, io + 16), buffer.readu32(V, vo + 16))
-				p6 = bit32.bxor(p6, buffer.readu32(V, io + 20), buffer.readu32(V, vo + 20))
-				p7 = bit32.bxor(p7, buffer.readu32(V, io + 24), buffer.readu32(V, vo + 24))
-				p8 = bit32.bxor(p8, buffer.readu32(V, io + 28), buffer.readu32(V, vo + 28))
-				p9 = bit32.bxor(p9, buffer.readu32(V, io + 32), buffer.readu32(V, vo + 32))
-				p10 = bit32.bxor(p10, buffer.readu32(V, io + 36), buffer.readu32(V, vo + 36))
-				p11 = bit32.bxor(p11, buffer.readu32(V, io + 40), buffer.readu32(V, vo + 40))
-				p12 = bit32.bxor(p12, buffer.readu32(V, io + 44), buffer.readu32(V, vo + 44))
-				p13 = bit32.bxor(p13, buffer.readu32(V, io + 48), buffer.readu32(V, vo + 48))
-				p14 = bit32.bxor(p14, buffer.readu32(V, io + 52), buffer.readu32(V, vo + 52))
-				p15 = bit32.bxor(p15, buffer.readu32(V, io + 56), buffer.readu32(V, vo + 56))
-				p16 = bit32.bxor(p16, buffer.readu32(V, io + 60), buffer.readu32(V, vo + 60))
-
-				local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-				-- Round 0
-				s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-				xh0 = bit32.band(p2, 0xFFFF)
-				q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p4, 0xFFFF)
-				q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-				s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-				xh0 = bit32.band(p6, 0xFFFF)
-				q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p8, 0xFFFF)
-				q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-				s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-				xh0 = bit32.band(p10, 0xFFFF)
-				q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p12, 0xFFFF)
-				q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-				s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-				xh0 = bit32.band(p14, 0xFFFF)
-				q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p16, 0xFFFF)
-				q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-				local wR = wByte + 32
-				for _ = 1, 2 do
-					s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-					xh0 = bit32.band(p2, 0xFFFF)
-					q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-					p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-					xh0 = bit32.band(p4, 0xFFFF)
-					q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-					p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-					buffer.writeu32(S0, wR, p1); buffer.writeu32(S0, wR + 4, p2); buffer.writeu32(S0, wR + 8, p3); buffer.writeu32(S0, wR + 12, p4)
-					s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-					xh0 = bit32.band(p6, 0xFFFF)
-					q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-					p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-					xh0 = bit32.band(p8, 0xFFFF)
-					q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-					p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-					buffer.writeu32(S1, wR, p5); buffer.writeu32(S1, wR + 4, p6); buffer.writeu32(S1, wR + 8, p7); buffer.writeu32(S1, wR + 12, p8)
-					s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-					xh0 = bit32.band(p10, 0xFFFF)
-					q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-					p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-					xh0 = bit32.band(p12, 0xFFFF)
-					q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-					p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-					s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-					xh0 = bit32.band(p14, 0xFFFF)
-					q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-					p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-					xh0 = bit32.band(p16, 0xFFFF)
-					q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-					t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-					p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-					p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-					wR = wR + 16
+		return ""
+	end)
+	if okFile and type(savedId) == "string" and #savedId >= 6 then
+		deviceId = savedId
+	else
+		local lp = Players.LocalPlayer
+		local uid = lp and tostring(lp.UserId) or "0"
+		local okCid, cid = pcall(function()
+			return game:GetService("RbxAnalyticsService"):GetClientId()
+		end)
+		local rawCid = (okCid and type(cid) == "string") and cid:gsub("[^%w]", ""):sub(1, 10) or ""
+		if rawCid == "" then
+			rawCid = tostring(math.random(100000, 999999))
+		end
+		deviceId = (deviceType .. "_" .. uid .. "_" .. rawCid):sub(1, 48)
+		if uid ~= "0" then
+			pcall(function()
+				if type(writefile) == "function" then
+					writefile(DEVICE_ID_FILE, deviceId)
 				end
-				S0, S1, S2 = S2, S0, S1
-				wByte = bit32.band(wByte + 64, 32767)
-				if blk < 15 then
-					buffer.writeu32(V, oo, p1); buffer.writeu32(V, oo + 4, p2); buffer.writeu32(V, oo + 8, p3); buffer.writeu32(V, oo + 12, p4)
-					buffer.writeu32(V, oo + 16, p5); buffer.writeu32(V, oo + 20, p6); buffer.writeu32(V, oo + 24, p7); buffer.writeu32(V, oo + 28, p8)
-					buffer.writeu32(V, oo + 32, p9); buffer.writeu32(V, oo + 36, p10); buffer.writeu32(V, oo + 40, p11); buffer.writeu32(V, oo + 44, p12)
-					buffer.writeu32(V, oo + 48, p13); buffer.writeu32(V, oo + 52, p14); buffer.writeu32(V, oo + 56, p15); buffer.writeu32(V, oo + 60, p16)
+			end)
+		end
+	end
+	if getgenv then
+		getgenv().SILENT_DEVICE_ID = deviceId
+	end
+end
+
+local function loadSavedPerfProfile(): { [string]: any }?
+	local ok, data = pcall(function()
+		if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG.PerfProfileFile) then
+			local raw = trimStr(readfile(CONFIG.PerfProfileFile))
+			if raw ~= "" then
+				local parsed = HttpService:JSONDecode(raw)
+				if type(parsed) == "table" then
+					return parsed
 				end
 			end
-
-			local x0, x1, x2, x3   = p1,  p14, p11, p8
-			local x4, x5, x6, x7   = p5,  p2,  p15, p12
-			local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-			local x12, x13, x14, x15 = p13, p10,  p7,  p4
-			x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-			x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-			x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-			x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-			x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-			x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-			x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-			x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-			x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-			x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-			x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-			x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-			x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-			x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-			x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-			x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-			p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-			p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-			p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-			p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-			buffer.writeu32(V, outBase + 960, p1); buffer.writeu32(V, outBase + 960 + 4, p2); buffer.writeu32(V, outBase + 960 + 8, p3); buffer.writeu32(V, outBase + 960 + 12, p4)
-			buffer.writeu32(V, outBase + 960 + 16, p5); buffer.writeu32(V, outBase + 960 + 20, p6); buffer.writeu32(V, outBase + 960 + 24, p7); buffer.writeu32(V, outBase + 960 + 28, p8)
-			buffer.writeu32(V, outBase + 960 + 32, p9); buffer.writeu32(V, outBase + 960 + 36, p10); buffer.writeu32(V, outBase + 960 + 40, p11); buffer.writeu32(V, outBase + 960 + 44, p12)
-			buffer.writeu32(V, outBase + 960 + 48, p13); buffer.writeu32(V, outBase + 960 + 52, p14); buffer.writeu32(V, outBase + 960 + 56, p15); buffer.writeu32(V, outBase + 960 + 60, p16)
 		end
-		curStep = segEnd + 1
-	end
-	return pow2, mask, S0, S1, S2, wByte
-end
-
-local function runPhase3SliceUnroll(
-	V: buffer, S0: buffer, S1: buffer, S2: buffer,
-	ypStep: number, stepEnd: number, pow2: number, mask: number, wByte: number
-): (number, number, buffer, buffer, buffer, number)
-	local curStep = ypStep
-	while curStep <= stepEnd and curStep < 2 do
-		S0, S1, S2, wByte = ypBlockmixPwxform10_r8_plain(V, curStep * 1024, (curStep + 1) * 1024, S0, S1, S2, wByte)
-		curStep = curStep + 1
-	end
-	if curStep > stepEnd then
-		return pow2, mask, S0, S1, S2, wByte
-	end
-
-	local p1 = buffer.readu32(V, curStep * 1024 + 960); local p2 = buffer.readu32(V, curStep * 1024 + 960 + 4); local p3 = buffer.readu32(V, curStep * 1024 + 960 + 8); local p4 = buffer.readu32(V, curStep * 1024 + 960 + 12)
-	local p5 = buffer.readu32(V, curStep * 1024 + 960 + 16); local p6 = buffer.readu32(V, curStep * 1024 + 960 + 20); local p7 = buffer.readu32(V, curStep * 1024 + 960 + 24); local p8 = buffer.readu32(V, curStep * 1024 + 960 + 28)
-	local p9 = buffer.readu32(V, curStep * 1024 + 960 + 32); local p10 = buffer.readu32(V, curStep * 1024 + 960 + 36); local p11 = buffer.readu32(V, curStep * 1024 + 960 + 40); local p12 = buffer.readu32(V, curStep * 1024 + 960 + 44)
-	local p13 = buffer.readu32(V, curStep * 1024 + 960 + 48); local p14 = buffer.readu32(V, curStep * 1024 + 960 + 52); local p15 = buffer.readu32(V, curStep * 1024 + 960 + 56); local p16 = buffer.readu32(V, curStep * 1024 + 960 + 60)
-
-	while curStep <= stepEnd do
-		while (pow2 * 2) <= curStep do
-			pow2 = pow2 * 2
-			mask = pow2 - 1
-		end
-		local segEnd = math.min(stepEnd, pow2 * 2 - 1)
-		for step = curStep, segEnd do
-			local inBase = step * 1024
-			local outBase = inBase + 1024
-			local jbase = (bit32.band(p1, mask) + (step - pow2)) * 1024
-			p1 = bit32.bxor(p1, buffer.readu32(V, jbase + 960)); p2 = bit32.bxor(p2, buffer.readu32(V, jbase + 960 + 4))
-			p3 = bit32.bxor(p3, buffer.readu32(V, jbase + 960 + 8)); p4 = bit32.bxor(p4, buffer.readu32(V, jbase + 960 + 12))
-			p5 = bit32.bxor(p5, buffer.readu32(V, jbase + 960 + 16)); p6 = bit32.bxor(p6, buffer.readu32(V, jbase + 960 + 20))
-			p7 = bit32.bxor(p7, buffer.readu32(V, jbase + 960 + 24)); p8 = bit32.bxor(p8, buffer.readu32(V, jbase + 960 + 28))
-			p9 = bit32.bxor(p9, buffer.readu32(V, jbase + 960 + 32)); p10 = bit32.bxor(p10, buffer.readu32(V, jbase + 960 + 36))
-			p11 = bit32.bxor(p11, buffer.readu32(V, jbase + 960 + 40)); p12 = bit32.bxor(p12, buffer.readu32(V, jbase + 960 + 44))
-			p13 = bit32.bxor(p13, buffer.readu32(V, jbase + 960 + 48)); p14 = bit32.bxor(p14, buffer.readu32(V, jbase + 960 + 52))
-			p15 = bit32.bxor(p15, buffer.readu32(V, jbase + 960 + 56)); p16 = bit32.bxor(p16, buffer.readu32(V, jbase + 960 + 60))
-
-			for blk = 0, 15 do
-				local bo = blk * 64
-				local io = inBase + bo
-				local vo = jbase + bo
-				local oo = outBase + bo
-				p1 = bit32.bxor(p1, buffer.readu32(V, io), buffer.readu32(V, vo))
-				p2 = bit32.bxor(p2, buffer.readu32(V, io + 4), buffer.readu32(V, vo + 4))
-				p3 = bit32.bxor(p3, buffer.readu32(V, io + 8), buffer.readu32(V, vo + 8))
-				p4 = bit32.bxor(p4, buffer.readu32(V, io + 12), buffer.readu32(V, vo + 12))
-				p5 = bit32.bxor(p5, buffer.readu32(V, io + 16), buffer.readu32(V, vo + 16))
-				p6 = bit32.bxor(p6, buffer.readu32(V, io + 20), buffer.readu32(V, vo + 20))
-				p7 = bit32.bxor(p7, buffer.readu32(V, io + 24), buffer.readu32(V, vo + 24))
-				p8 = bit32.bxor(p8, buffer.readu32(V, io + 28), buffer.readu32(V, vo + 28))
-				p9 = bit32.bxor(p9, buffer.readu32(V, io + 32), buffer.readu32(V, vo + 32))
-				p10 = bit32.bxor(p10, buffer.readu32(V, io + 36), buffer.readu32(V, vo + 36))
-				p11 = bit32.bxor(p11, buffer.readu32(V, io + 40), buffer.readu32(V, vo + 40))
-				p12 = bit32.bxor(p12, buffer.readu32(V, io + 44), buffer.readu32(V, vo + 44))
-				p13 = bit32.bxor(p13, buffer.readu32(V, io + 48), buffer.readu32(V, vo + 48))
-				p14 = bit32.bxor(p14, buffer.readu32(V, io + 52), buffer.readu32(V, vo + 52))
-				p15 = bit32.bxor(p15, buffer.readu32(V, io + 56), buffer.readu32(V, vo + 56))
-				p16 = bit32.bxor(p16, buffer.readu32(V, io + 60), buffer.readu32(V, vo + 60))
-
-				local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-				-- Round 0
-				s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-				xh0 = bit32.band(p2, 0xFFFF)
-				q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p4, 0xFFFF)
-				q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-				s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-				xh0 = bit32.band(p6, 0xFFFF)
-				q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p8, 0xFFFF)
-				q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-				s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-				xh0 = bit32.band(p10, 0xFFFF)
-				q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p12, 0xFFFF)
-				q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-				s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-				xh0 = bit32.band(p14, 0xFFFF)
-				q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p16, 0xFFFF)
-				q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-				-- Round 1
-				s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-				xh0 = bit32.band(p2, 0xFFFF)
-				q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p4, 0xFFFF)
-				q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wByte + 32, p1); buffer.writeu32(S0, wByte + 32 + 4, p2); buffer.writeu32(S0, wByte + 32 + 8, p3); buffer.writeu32(S0, wByte + 32 + 12, p4)
-				s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-				xh0 = bit32.band(p6, 0xFFFF)
-				q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p8, 0xFFFF)
-				q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wByte + 32, p5); buffer.writeu32(S1, wByte + 32 + 4, p6); buffer.writeu32(S1, wByte + 32 + 8, p7); buffer.writeu32(S1, wByte + 32 + 12, p8)
-				s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-				xh0 = bit32.band(p10, 0xFFFF)
-				q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p12, 0xFFFF)
-				q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-				xh0 = bit32.band(p14, 0xFFFF)
-				q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p16, 0xFFFF)
-				q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				-- Round 2
-				s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-				xh0 = bit32.band(p2, 0xFFFF)
-				q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p4, 0xFFFF)
-				q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wByte + 48, p1); buffer.writeu32(S0, wByte + 48 + 4, p2); buffer.writeu32(S0, wByte + 48 + 8, p3); buffer.writeu32(S0, wByte + 48 + 12, p4)
-				s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-				xh0 = bit32.band(p6, 0xFFFF)
-				q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p8, 0xFFFF)
-				q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wByte + 48, p5); buffer.writeu32(S1, wByte + 48 + 4, p6); buffer.writeu32(S1, wByte + 48 + 8, p7); buffer.writeu32(S1, wByte + 48 + 12, p8)
-				s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-				xh0 = bit32.band(p10, 0xFFFF)
-				q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p12, 0xFFFF)
-				q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-				xh0 = bit32.band(p14, 0xFFFF)
-				q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p16, 0xFFFF)
-				q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				S0, S1, S2 = S2, S0, S1
-				wByte = bit32.band(wByte + 64, 32767)
-				if blk < 15 then
-					buffer.writeu32(V, oo, p1); buffer.writeu32(V, oo + 4, p2); buffer.writeu32(V, oo + 8, p3); buffer.writeu32(V, oo + 12, p4)
-					buffer.writeu32(V, oo + 16, p5); buffer.writeu32(V, oo + 20, p6); buffer.writeu32(V, oo + 24, p7); buffer.writeu32(V, oo + 28, p8)
-					buffer.writeu32(V, oo + 32, p9); buffer.writeu32(V, oo + 36, p10); buffer.writeu32(V, oo + 40, p11); buffer.writeu32(V, oo + 44, p12)
-					buffer.writeu32(V, oo + 48, p13); buffer.writeu32(V, oo + 52, p14); buffer.writeu32(V, oo + 56, p15); buffer.writeu32(V, oo + 60, p16)
-				end
-			end
-
-			local x0, x1, x2, x3   = p1,  p14, p11, p8
-			local x4, x5, x6, x7   = p5,  p2,  p15, p12
-			local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-			local x12, x13, x14, x15 = p13, p10,  p7,  p4
-			x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-			x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-			x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-			x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-			x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-			x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-			x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-			x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-			x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-			x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-			x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-			x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-			x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-			x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-			x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-			x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-			p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-			p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-			p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-			p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-			buffer.writeu32(V, outBase + 960, p1); buffer.writeu32(V, outBase + 960 + 4, p2); buffer.writeu32(V, outBase + 960 + 8, p3); buffer.writeu32(V, outBase + 960 + 12, p4)
-			buffer.writeu32(V, outBase + 960 + 16, p5); buffer.writeu32(V, outBase + 960 + 20, p6); buffer.writeu32(V, outBase + 960 + 24, p7); buffer.writeu32(V, outBase + 960 + 28, p8)
-			buffer.writeu32(V, outBase + 960 + 32, p9); buffer.writeu32(V, outBase + 960 + 36, p10); buffer.writeu32(V, outBase + 960 + 40, p11); buffer.writeu32(V, outBase + 960 + 44, p12)
-			buffer.writeu32(V, outBase + 960 + 48, p13); buffer.writeu32(V, outBase + 960 + 52, p14); buffer.writeu32(V, outBase + 960 + 56, p15); buffer.writeu32(V, outBase + 960 + 60, p16)
-		end
-		curStep = segEnd + 1
-	end
-	return pow2, mask, S0, S1, S2, wByte
-end
-
-local function runPhase4Terminal683(
-	V: buffer, X: buffer, S0: buffer, S1: buffer, S2: buffer, wByte: number
-): (buffer, buffer, buffer, number)
-	local p1 = buffer.readu32(X, 960); local p2 = buffer.readu32(X, 960 + 4); local p3 = buffer.readu32(X, 960 + 8); local p4 = buffer.readu32(X, 960 + 12)
-	local p5 = buffer.readu32(X, 960 + 16); local p6 = buffer.readu32(X, 960 + 20); local p7 = buffer.readu32(X, 960 + 24); local p8 = buffer.readu32(X, 960 + 28)
-	local p9 = buffer.readu32(X, 960 + 32); local p10 = buffer.readu32(X, 960 + 36); local p11 = buffer.readu32(X, 960 + 40); local p12 = buffer.readu32(X, 960 + 44)
-	local p13 = buffer.readu32(X, 960 + 48); local p14 = buffer.readu32(X, 960 + 52); local p15 = buffer.readu32(X, 960 + 56); local p16 = buffer.readu32(X, 960 + 60)
-	local jbase = bit32.band(p1, 2047) * 1024
-	p1 = bit32.bxor(p1, buffer.readu32(V, jbase + 960)); p2 = bit32.bxor(p2, buffer.readu32(V, jbase + 960 + 4))
-	p3 = bit32.bxor(p3, buffer.readu32(V, jbase + 960 + 8)); p4 = bit32.bxor(p4, buffer.readu32(V, jbase + 960 + 12))
-	p5 = bit32.bxor(p5, buffer.readu32(V, jbase + 960 + 16)); p6 = bit32.bxor(p6, buffer.readu32(V, jbase + 960 + 20))
-	p7 = bit32.bxor(p7, buffer.readu32(V, jbase + 960 + 24)); p8 = bit32.bxor(p8, buffer.readu32(V, jbase + 960 + 28))
-	p9 = bit32.bxor(p9, buffer.readu32(V, jbase + 960 + 32)); p10 = bit32.bxor(p10, buffer.readu32(V, jbase + 960 + 36))
-	p11 = bit32.bxor(p11, buffer.readu32(V, jbase + 960 + 40)); p12 = bit32.bxor(p12, buffer.readu32(V, jbase + 960 + 44))
-	p13 = bit32.bxor(p13, buffer.readu32(V, jbase + 960 + 48)); p14 = bit32.bxor(p14, buffer.readu32(V, jbase + 960 + 52))
-	p15 = bit32.bxor(p15, buffer.readu32(V, jbase + 960 + 56)); p16 = bit32.bxor(p16, buffer.readu32(V, jbase + 960 + 60))
-	for blk = 0, 15 do
-		local bo = blk * 64
-		local vo = jbase + bo
-		p1 = bit32.bxor(p1, buffer.readu32(X, bo), buffer.readu32(V, vo))
-		p2 = bit32.bxor(p2, buffer.readu32(X, bo + 4), buffer.readu32(V, vo + 4))
-		p3 = bit32.bxor(p3, buffer.readu32(X, bo + 8), buffer.readu32(V, vo + 8))
-		p4 = bit32.bxor(p4, buffer.readu32(X, bo + 12), buffer.readu32(V, vo + 12))
-		p5 = bit32.bxor(p5, buffer.readu32(X, bo + 16), buffer.readu32(V, vo + 16))
-		p6 = bit32.bxor(p6, buffer.readu32(X, bo + 20), buffer.readu32(V, vo + 20))
-		p7 = bit32.bxor(p7, buffer.readu32(X, bo + 24), buffer.readu32(V, vo + 24))
-		p8 = bit32.bxor(p8, buffer.readu32(X, bo + 28), buffer.readu32(V, vo + 28))
-		p9 = bit32.bxor(p9, buffer.readu32(X, bo + 32), buffer.readu32(V, vo + 32))
-		p10 = bit32.bxor(p10, buffer.readu32(X, bo + 36), buffer.readu32(V, vo + 36))
-		p11 = bit32.bxor(p11, buffer.readu32(X, bo + 40), buffer.readu32(V, vo + 40))
-		p12 = bit32.bxor(p12, buffer.readu32(X, bo + 44), buffer.readu32(V, vo + 44))
-		p13 = bit32.bxor(p13, buffer.readu32(X, bo + 48), buffer.readu32(V, vo + 48))
-		p14 = bit32.bxor(p14, buffer.readu32(X, bo + 52), buffer.readu32(V, vo + 52))
-		p15 = bit32.bxor(p15, buffer.readu32(X, bo + 56), buffer.readu32(V, vo + 56))
-		p16 = bit32.bxor(p16, buffer.readu32(X, bo + 60), buffer.readu32(V, vo + 60))
-		local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-		s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-		xh0 = bit32.band(p2, 0xFFFF)
-		q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p4, 0xFFFF)
-		q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-		s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-		xh0 = bit32.band(p6, 0xFFFF)
-		q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p8, 0xFFFF)
-		q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-		s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-		xh0 = bit32.band(p10, 0xFFFF)
-		q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p12, 0xFFFF)
-		q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-		s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-		xh0 = bit32.band(p14, 0xFFFF)
-		q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-		p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-		xh0 = bit32.band(p16, 0xFFFF)
-		q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-		t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-		p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-		p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-		buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-		local wR = wByte + 32
-		for _ = 1, 2 do
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wR, p1); buffer.writeu32(S0, wR + 4, p2); buffer.writeu32(S0, wR + 8, p3); buffer.writeu32(S0, wR + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wR, p5); buffer.writeu32(S1, wR + 4, p6); buffer.writeu32(S1, wR + 8, p7); buffer.writeu32(S1, wR + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			wR = wR + 16
-		end
-		S0, S1, S2 = S2, S0, S1
-		wByte = bit32.band(wByte + 64, 32767)
-	end
-	local x0, x1, x2, x3   = p1,  p14, p11, p8
-	local x4, x5, x6, x7   = p5,  p2,  p15, p12
-	local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-	local x12, x13, x14, x15 = p13, p10,  p7,  p4
-	x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-	x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-	x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-	x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-	x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-	x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-	x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-	x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-	x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-	x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-	x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-	x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-	x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-	x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-	x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-	x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-	p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-	p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-	p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-	p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-	buffer.writeu32(X, 960, p1); buffer.writeu32(X, 960 + 4, p2); buffer.writeu32(X, 960 + 8, p3); buffer.writeu32(X, 960 + 12, p4)
-	buffer.writeu32(X, 960 + 16, p5); buffer.writeu32(X, 960 + 20, p6); buffer.writeu32(X, 960 + 24, p7); buffer.writeu32(X, 960 + 28, p8)
-	buffer.writeu32(X, 960 + 32, p9); buffer.writeu32(X, 960 + 36, p10); buffer.writeu32(X, 960 + 40, p11); buffer.writeu32(X, 960 + 44, p12)
-	buffer.writeu32(X, 960 + 48, p13); buffer.writeu32(X, 960 + 52, p14); buffer.writeu32(X, 960 + 56, p15); buffer.writeu32(X, 960 + 60, p16)
-	return S0, S1, S2, wByte
-end
-
-local function runPhase4SliceLoop(
-	V: buffer, X: buffer, S0: buffer, S1: buffer, S2: buffer,
-	ypStep: number, stepEnd: number, wByte: number
-): (buffer, buffer, buffer, number)
-	local p1 = buffer.readu32(X, 960); local p2 = buffer.readu32(X, 960 + 4); local p3 = buffer.readu32(X, 960 + 8); local p4 = buffer.readu32(X, 960 + 12)
-	local p5 = buffer.readu32(X, 960 + 16); local p6 = buffer.readu32(X, 960 + 20); local p7 = buffer.readu32(X, 960 + 24); local p8 = buffer.readu32(X, 960 + 28)
-	local p9 = buffer.readu32(X, 960 + 32); local p10 = buffer.readu32(X, 960 + 36); local p11 = buffer.readu32(X, 960 + 40); local p12 = buffer.readu32(X, 960 + 44)
-	local p13 = buffer.readu32(X, 960 + 48); local p14 = buffer.readu32(X, 960 + 52); local p15 = buffer.readu32(X, 960 + 56); local p16 = buffer.readu32(X, 960 + 60)
-	local normalEnd = math.min(stepEnd, 682)
-	for _ = ypStep, normalEnd do
-		local jbase = bit32.band(p1, 2047) * 1024
-		p1 = bit32.bxor(p1, buffer.readu32(V, jbase + 960)); p2 = bit32.bxor(p2, buffer.readu32(V, jbase + 960 + 4))
-		p3 = bit32.bxor(p3, buffer.readu32(V, jbase + 960 + 8)); p4 = bit32.bxor(p4, buffer.readu32(V, jbase + 960 + 12))
-		p5 = bit32.bxor(p5, buffer.readu32(V, jbase + 960 + 16)); p6 = bit32.bxor(p6, buffer.readu32(V, jbase + 960 + 20))
-		p7 = bit32.bxor(p7, buffer.readu32(V, jbase + 960 + 24)); p8 = bit32.bxor(p8, buffer.readu32(V, jbase + 960 + 28))
-		p9 = bit32.bxor(p9, buffer.readu32(V, jbase + 960 + 32)); p10 = bit32.bxor(p10, buffer.readu32(V, jbase + 960 + 36))
-		p11 = bit32.bxor(p11, buffer.readu32(V, jbase + 960 + 40)); p12 = bit32.bxor(p12, buffer.readu32(V, jbase + 960 + 44))
-		p13 = bit32.bxor(p13, buffer.readu32(V, jbase + 960 + 48)); p14 = bit32.bxor(p14, buffer.readu32(V, jbase + 960 + 52))
-		p15 = bit32.bxor(p15, buffer.readu32(V, jbase + 960 + 56)); p16 = bit32.bxor(p16, buffer.readu32(V, jbase + 960 + 60))
-
-		for blk = 0, 15 do
-			local bo = blk * 64
-			local vo = jbase + bo
-			local y: number
-			y = bit32.bxor(buffer.readu32(X, bo), buffer.readu32(V, vo)); buffer.writeu32(V, vo, y); p1 = bit32.bxor(p1, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 4), buffer.readu32(V, vo + 4)); buffer.writeu32(V, vo + 4, y); p2 = bit32.bxor(p2, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 8), buffer.readu32(V, vo + 8)); buffer.writeu32(V, vo + 8, y); p3 = bit32.bxor(p3, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 12), buffer.readu32(V, vo + 12)); buffer.writeu32(V, vo + 12, y); p4 = bit32.bxor(p4, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 16), buffer.readu32(V, vo + 16)); buffer.writeu32(V, vo + 16, y); p5 = bit32.bxor(p5, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 20), buffer.readu32(V, vo + 20)); buffer.writeu32(V, vo + 20, y); p6 = bit32.bxor(p6, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 24), buffer.readu32(V, vo + 24)); buffer.writeu32(V, vo + 24, y); p7 = bit32.bxor(p7, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 28), buffer.readu32(V, vo + 28)); buffer.writeu32(V, vo + 28, y); p8 = bit32.bxor(p8, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 32), buffer.readu32(V, vo + 32)); buffer.writeu32(V, vo + 32, y); p9 = bit32.bxor(p9, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 36), buffer.readu32(V, vo + 36)); buffer.writeu32(V, vo + 36, y); p10 = bit32.bxor(p10, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 40), buffer.readu32(V, vo + 40)); buffer.writeu32(V, vo + 40, y); p11 = bit32.bxor(p11, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 44), buffer.readu32(V, vo + 44)); buffer.writeu32(V, vo + 44, y); p12 = bit32.bxor(p12, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 48), buffer.readu32(V, vo + 48)); buffer.writeu32(V, vo + 48, y); p13 = bit32.bxor(p13, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 52), buffer.readu32(V, vo + 52)); buffer.writeu32(V, vo + 52, y); p14 = bit32.bxor(p14, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 56), buffer.readu32(V, vo + 56)); buffer.writeu32(V, vo + 56, y); p15 = bit32.bxor(p15, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 60), buffer.readu32(V, vo + 60)); buffer.writeu32(V, vo + 60, y); p16 = bit32.bxor(p16, y)
-
-			local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-			-- Round 0
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-			local wR = wByte + 32
-			for _ = 1, 2 do
-				s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-				xh0 = bit32.band(p2, 0xFFFF)
-				q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p4, 0xFFFF)
-				q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S0, wR, p1); buffer.writeu32(S0, wR + 4, p2); buffer.writeu32(S0, wR + 8, p3); buffer.writeu32(S0, wR + 12, p4)
-				s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-				xh0 = bit32.band(p6, 0xFFFF)
-				q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p8, 0xFFFF)
-				q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				buffer.writeu32(S1, wR, p5); buffer.writeu32(S1, wR + 4, p6); buffer.writeu32(S1, wR + 8, p7); buffer.writeu32(S1, wR + 12, p8)
-				s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-				xh0 = bit32.band(p10, 0xFFFF)
-				q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p12, 0xFFFF)
-				q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-				xh0 = bit32.band(p14, 0xFFFF)
-				q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-				p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-				xh0 = bit32.band(p16, 0xFFFF)
-				q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-				t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-				p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-				p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-				wR = wR + 16
-			end
-			S0, S1, S2 = S2, S0, S1
-			wByte = bit32.band(wByte + 64, 32767)
-			if blk < 15 then
-				buffer.writeu32(X, bo, p1); buffer.writeu32(X, bo + 4, p2); buffer.writeu32(X, bo + 8, p3); buffer.writeu32(X, bo + 12, p4)
-				buffer.writeu32(X, bo + 16, p5); buffer.writeu32(X, bo + 20, p6); buffer.writeu32(X, bo + 24, p7); buffer.writeu32(X, bo + 28, p8)
-				buffer.writeu32(X, bo + 32, p9); buffer.writeu32(X, bo + 36, p10); buffer.writeu32(X, bo + 40, p11); buffer.writeu32(X, bo + 44, p12)
-				buffer.writeu32(X, bo + 48, p13); buffer.writeu32(X, bo + 52, p14); buffer.writeu32(X, bo + 56, p15); buffer.writeu32(X, bo + 60, p16)
-			end
-		end
-
-		local x0, x1, x2, x3   = p1,  p14, p11, p8
-		local x4, x5, x6, x7   = p5,  p2,  p15, p12
-		local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-		local x12, x13, x14, x15 = p13, p10,  p7,  p4
-		x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-		x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-		x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-		x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-		x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-		x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-		x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-		x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-		x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-		x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-		x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-		x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-		x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-		x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-		x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-		x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-		p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-		p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-		p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-		p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-		buffer.writeu32(X, 960, p1); buffer.writeu32(X, 960 + 4, p2); buffer.writeu32(X, 960 + 8, p3); buffer.writeu32(X, 960 + 12, p4)
-		buffer.writeu32(X, 960 + 16, p5); buffer.writeu32(X, 960 + 20, p6); buffer.writeu32(X, 960 + 24, p7); buffer.writeu32(X, 960 + 28, p8)
-		buffer.writeu32(X, 960 + 32, p9); buffer.writeu32(X, 960 + 36, p10); buffer.writeu32(X, 960 + 40, p11); buffer.writeu32(X, 960 + 44, p12)
-		buffer.writeu32(X, 960 + 48, p13); buffer.writeu32(X, 960 + 52, p14); buffer.writeu32(X, 960 + 56, p15); buffer.writeu32(X, 960 + 60, p16)
-	end
-
-	if stepEnd == 683 then
-		return runPhase4Terminal683(V, X, S0, S1, S2, wByte)
-	end
-	return S0, S1, S2, wByte
-end
-
-local function runPhase4SliceUnroll(
-	V: buffer, X: buffer, S0: buffer, S1: buffer, S2: buffer,
-	ypStep: number, stepEnd: number, wByte: number
-): (buffer, buffer, buffer, number)
-	local p1 = buffer.readu32(X, 960); local p2 = buffer.readu32(X, 960 + 4); local p3 = buffer.readu32(X, 960 + 8); local p4 = buffer.readu32(X, 960 + 12)
-	local p5 = buffer.readu32(X, 960 + 16); local p6 = buffer.readu32(X, 960 + 20); local p7 = buffer.readu32(X, 960 + 24); local p8 = buffer.readu32(X, 960 + 28)
-	local p9 = buffer.readu32(X, 960 + 32); local p10 = buffer.readu32(X, 960 + 36); local p11 = buffer.readu32(X, 960 + 40); local p12 = buffer.readu32(X, 960 + 44)
-	local p13 = buffer.readu32(X, 960 + 48); local p14 = buffer.readu32(X, 960 + 52); local p15 = buffer.readu32(X, 960 + 56); local p16 = buffer.readu32(X, 960 + 60)
-	local normalEnd = math.min(stepEnd, 682)
-	for _ = ypStep, normalEnd do
-		local jbase = bit32.band(p1, 2047) * 1024
-		p1 = bit32.bxor(p1, buffer.readu32(V, jbase + 960)); p2 = bit32.bxor(p2, buffer.readu32(V, jbase + 960 + 4))
-		p3 = bit32.bxor(p3, buffer.readu32(V, jbase + 960 + 8)); p4 = bit32.bxor(p4, buffer.readu32(V, jbase + 960 + 12))
-		p5 = bit32.bxor(p5, buffer.readu32(V, jbase + 960 + 16)); p6 = bit32.bxor(p6, buffer.readu32(V, jbase + 960 + 20))
-		p7 = bit32.bxor(p7, buffer.readu32(V, jbase + 960 + 24)); p8 = bit32.bxor(p8, buffer.readu32(V, jbase + 960 + 28))
-		p9 = bit32.bxor(p9, buffer.readu32(V, jbase + 960 + 32)); p10 = bit32.bxor(p10, buffer.readu32(V, jbase + 960 + 36))
-		p11 = bit32.bxor(p11, buffer.readu32(V, jbase + 960 + 40)); p12 = bit32.bxor(p12, buffer.readu32(V, jbase + 960 + 44))
-		p13 = bit32.bxor(p13, buffer.readu32(V, jbase + 960 + 48)); p14 = bit32.bxor(p14, buffer.readu32(V, jbase + 960 + 52))
-		p15 = bit32.bxor(p15, buffer.readu32(V, jbase + 960 + 56)); p16 = bit32.bxor(p16, buffer.readu32(V, jbase + 960 + 60))
-
-		for blk = 0, 15 do
-			local bo = blk * 64
-			local vo = jbase + bo
-			local y: number
-			y = bit32.bxor(buffer.readu32(X, bo), buffer.readu32(V, vo)); buffer.writeu32(V, vo, y); p1 = bit32.bxor(p1, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 4), buffer.readu32(V, vo + 4)); buffer.writeu32(V, vo + 4, y); p2 = bit32.bxor(p2, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 8), buffer.readu32(V, vo + 8)); buffer.writeu32(V, vo + 8, y); p3 = bit32.bxor(p3, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 12), buffer.readu32(V, vo + 12)); buffer.writeu32(V, vo + 12, y); p4 = bit32.bxor(p4, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 16), buffer.readu32(V, vo + 16)); buffer.writeu32(V, vo + 16, y); p5 = bit32.bxor(p5, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 20), buffer.readu32(V, vo + 20)); buffer.writeu32(V, vo + 20, y); p6 = bit32.bxor(p6, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 24), buffer.readu32(V, vo + 24)); buffer.writeu32(V, vo + 24, y); p7 = bit32.bxor(p7, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 28), buffer.readu32(V, vo + 28)); buffer.writeu32(V, vo + 28, y); p8 = bit32.bxor(p8, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 32), buffer.readu32(V, vo + 32)); buffer.writeu32(V, vo + 32, y); p9 = bit32.bxor(p9, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 36), buffer.readu32(V, vo + 36)); buffer.writeu32(V, vo + 36, y); p10 = bit32.bxor(p10, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 40), buffer.readu32(V, vo + 40)); buffer.writeu32(V, vo + 40, y); p11 = bit32.bxor(p11, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 44), buffer.readu32(V, vo + 44)); buffer.writeu32(V, vo + 44, y); p12 = bit32.bxor(p12, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 48), buffer.readu32(V, vo + 48)); buffer.writeu32(V, vo + 48, y); p13 = bit32.bxor(p13, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 52), buffer.readu32(V, vo + 52)); buffer.writeu32(V, vo + 52, y); p14 = bit32.bxor(p14, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 56), buffer.readu32(V, vo + 56)); buffer.writeu32(V, vo + 56, y); p15 = bit32.bxor(p15, y)
-			y = bit32.bxor(buffer.readu32(X, bo + 60), buffer.readu32(V, vo + 60)); buffer.writeu32(V, vo + 60, y); p16 = bit32.bxor(p16, y)
-
-			local s0b, s1b, xh0, q0, q1s, mhi, t, ts, c
-			-- Round 0
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wByte, p1); buffer.writeu32(S0, wByte + 4, p2); buffer.writeu32(S0, wByte + 8, p3); buffer.writeu32(S0, wByte + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wByte, p5); buffer.writeu32(S1, wByte + 4, p6); buffer.writeu32(S1, wByte + 8, p7); buffer.writeu32(S1, wByte + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wByte + 16, p9); buffer.writeu32(S0, wByte + 16 + 4, p10); buffer.writeu32(S0, wByte + 16 + 8, p11); buffer.writeu32(S0, wByte + 16 + 12, p12)
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wByte + 16, p13); buffer.writeu32(S1, wByte + 16 + 4, p14); buffer.writeu32(S1, wByte + 16 + 8, p15); buffer.writeu32(S1, wByte + 16 + 12, p16)
-			-- Round 1
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wByte + 32, p1); buffer.writeu32(S0, wByte + 32 + 4, p2); buffer.writeu32(S0, wByte + 32 + 8, p3); buffer.writeu32(S0, wByte + 32 + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wByte + 32, p5); buffer.writeu32(S1, wByte + 32 + 4, p6); buffer.writeu32(S1, wByte + 32 + 8, p7); buffer.writeu32(S1, wByte + 32 + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			-- Round 2
-			s0b = bit32.band(p1, 0x7FF0); s1b = bit32.band(p2, 0x7FF0)
-			xh0 = bit32.band(p2, 0xFFFF)
-			q0 = p1 * xh0; q1s = (p1 * INV_2E32) * (p2 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p1 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p2 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p4, 0xFFFF)
-			q0 = p3 * xh0; q1s = (p3 * INV_2E32) * (p4 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p3 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p4 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S0, wByte + 48, p1); buffer.writeu32(S0, wByte + 48 + 4, p2); buffer.writeu32(S0, wByte + 48 + 8, p3); buffer.writeu32(S0, wByte + 48 + 12, p4)
-			s0b = bit32.band(p5, 0x7FF0); s1b = bit32.band(p6, 0x7FF0)
-			xh0 = bit32.band(p6, 0xFFFF)
-			q0 = p5 * xh0; q1s = (p5 * INV_2E32) * (p6 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p5 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p6 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p8, 0xFFFF)
-			q0 = p7 * xh0; q1s = (p7 * INV_2E32) * (p8 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p7 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p8 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			buffer.writeu32(S1, wByte + 48, p5); buffer.writeu32(S1, wByte + 48 + 4, p6); buffer.writeu32(S1, wByte + 48 + 8, p7); buffer.writeu32(S1, wByte + 48 + 12, p8)
-			s0b = bit32.band(p9, 0x7FF0); s1b = bit32.band(p10, 0x7FF0)
-			xh0 = bit32.band(p10, 0xFFFF)
-			q0 = p9 * xh0; q1s = (p9 * INV_2E32) * (p10 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p9 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p10 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p12, 0xFFFF)
-			q0 = p11 * xh0; q1s = (p11 * INV_2E32) * (p12 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p11 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p12 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			s0b = bit32.band(p13, 0x7FF0); s1b = bit32.band(p14, 0x7FF0)
-			xh0 = bit32.band(p14, 0xFFFF)
-			q0 = p13 * xh0; q1s = (p13 * INV_2E32) * (p14 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p13 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b))
-			p14 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 4), buffer.readu32(S1, s1b + 4))
-			xh0 = bit32.band(p16, 0xFFFF)
-			q0 = p15 * xh0; q1s = (p15 * INV_2E32) * (p16 - xh0); mhi = math.floor(q1s)
-			t = (q0 + buffer.readu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = math.floor(ts)
-			p15 = bit32.bxor((ts - c) * TWO_32, buffer.readu32(S1, s1b + 8))
-			p16 = bit32.bxor(mhi + c + buffer.readu32(S0, s0b + 12), buffer.readu32(S1, s1b + 12))
-			S0, S1, S2 = S2, S0, S1
-			wByte = bit32.band(wByte + 64, 32767)
-			if blk < 15 then
-				buffer.writeu32(X, bo, p1); buffer.writeu32(X, bo + 4, p2); buffer.writeu32(X, bo + 8, p3); buffer.writeu32(X, bo + 12, p4)
-				buffer.writeu32(X, bo + 16, p5); buffer.writeu32(X, bo + 20, p6); buffer.writeu32(X, bo + 24, p7); buffer.writeu32(X, bo + 28, p8)
-				buffer.writeu32(X, bo + 32, p9); buffer.writeu32(X, bo + 36, p10); buffer.writeu32(X, bo + 40, p11); buffer.writeu32(X, bo + 44, p12)
-				buffer.writeu32(X, bo + 48, p13); buffer.writeu32(X, bo + 52, p14); buffer.writeu32(X, bo + 56, p15); buffer.writeu32(X, bo + 60, p16)
-			end
-		end
-
-		local x0, x1, x2, x3   = p1,  p14, p11, p8
-		local x4, x5, x6, x7   = p5,  p2,  p15, p12
-		local x8, x9, x10, x11 = p9,  p6,  p3,  p16
-		local x12, x13, x14, x15 = p13, p10,  p7,  p4
-		x4  = bit32.bxor(x4,  bit32.rrotate(x0  + x12, 25)); x8  = bit32.bxor(x8,  bit32.rrotate(x4  + x0,  23))
-		x12 = bit32.bxor(x12, bit32.rrotate(x8  + x4,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x12 + x8,  14))
-		x9  = bit32.bxor(x9,  bit32.rrotate(x5  + x1,  25)); x13 = bit32.bxor(x13, bit32.rrotate(x9  + x5,  23))
-		x1  = bit32.bxor(x1,  bit32.rrotate(x13 + x9,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x1  + x13, 14))
-		x14 = bit32.bxor(x14, bit32.rrotate(x10 + x6,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x14 + x10, 23))
-		x6  = bit32.bxor(x6,  bit32.rrotate(x2  + x14, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x6  + x2,  14))
-		x3  = bit32.bxor(x3,  bit32.rrotate(x15 + x11, 25)); x7  = bit32.bxor(x7,  bit32.rrotate(x3  + x15, 23))
-		x11 = bit32.bxor(x11, bit32.rrotate(x7  + x3,  19)); x15 = bit32.bxor(x15, bit32.rrotate(x11 + x7,  14))
-		x1  = bit32.bxor(x1,  bit32.rrotate(x0  + x3,  25)); x2  = bit32.bxor(x2,  bit32.rrotate(x1  + x0,  23))
-		x3  = bit32.bxor(x3,  bit32.rrotate(x2  + x1,  19)); x0  = bit32.bxor(x0,  bit32.rrotate(x3  + x2,  14))
-		x6  = bit32.bxor(x6,  bit32.rrotate(x5  + x4,  25)); x7  = bit32.bxor(x7,  bit32.rrotate(x6  + x5,  23))
-		x4  = bit32.bxor(x4,  bit32.rrotate(x7  + x6,  19)); x5  = bit32.bxor(x5,  bit32.rrotate(x4  + x7,  14))
-		x11 = bit32.bxor(x11, bit32.rrotate(x10 + x9,  25)); x8  = bit32.bxor(x8,  bit32.rrotate(x11 + x10, 23))
-		x9  = bit32.bxor(x9,  bit32.rrotate(x8  + x11, 19)); x10 = bit32.bxor(x10, bit32.rrotate(x9  + x8,  14))
-		x12 = bit32.bxor(x12, bit32.rrotate(x15 + x14, 25)); x13 = bit32.bxor(x13, bit32.rrotate(x12 + x15, 23))
-		x14 = bit32.bxor(x14, bit32.rrotate(x13 + x12, 19)); x15 = bit32.bxor(x15, bit32.rrotate(x14 + x13, 14))
-		p1 = bit32.band(p1 + x0, 0xFFFFFFFF); p2 = bit32.band(p2 + x5, 0xFFFFFFFF); p3 = bit32.band(p3 + x10, 0xFFFFFFFF); p4 = bit32.band(p4 + x15, 0xFFFFFFFF)
-		p5 = bit32.band(p5 + x4, 0xFFFFFFFF); p6 = bit32.band(p6 + x9, 0xFFFFFFFF); p7 = bit32.band(p7 + x14, 0xFFFFFFFF); p8 = bit32.band(p8 + x3, 0xFFFFFFFF)
-		p9 = bit32.band(p9 + x8, 0xFFFFFFFF); p10 = bit32.band(p10 + x13, 0xFFFFFFFF); p11 = bit32.band(p11 + x2, 0xFFFFFFFF); p12 = bit32.band(p12 + x7, 0xFFFFFFFF)
-		p13 = bit32.band(p13 + x12, 0xFFFFFFFF); p14 = bit32.band(p14 + x1, 0xFFFFFFFF); p15 = bit32.band(p15 + x6, 0xFFFFFFFF); p16 = bit32.band(p16 + x11, 0xFFFFFFFF)
-		buffer.writeu32(X, 960, p1); buffer.writeu32(X, 960 + 4, p2); buffer.writeu32(X, 960 + 8, p3); buffer.writeu32(X, 960 + 12, p4)
-		buffer.writeu32(X, 960 + 16, p5); buffer.writeu32(X, 960 + 20, p6); buffer.writeu32(X, 960 + 24, p7); buffer.writeu32(X, 960 + 28, p8)
-		buffer.writeu32(X, 960 + 32, p9); buffer.writeu32(X, 960 + 36, p10); buffer.writeu32(X, 960 + 40, p11); buffer.writeu32(X, 960 + 44, p12)
-		buffer.writeu32(X, 960 + 48, p13); buffer.writeu32(X, 960 + 52, p14); buffer.writeu32(X, 960 + 56, p15); buffer.writeu32(X, 960 + 60, p16)
-	end
-
-	if stepEnd == 683 then
-		return runPhase4Terminal683(V, X, S0, S1, S2, wByte)
-	end
-	return S0, S1, S2, wByte
-end
-
-local function hexToBytes(hexStr: string): { number }?
-	if type(hexStr) ~= "string" then
 		return nil
+	end)
+	if ok and type(data) == "table" then
+		return data
 	end
-	local clean = hexStr:gsub("[^0-9a-fA-F]", "")
-	local len = #clean
-	if len < 2 or (len % 2) ~= 0 then
+	return nil
+end
+
+local function savePerfProfileJson(tbl: { [string]: any }): boolean
+	local ok = pcall(function()
+		if type(writefile) == "function" then
+			writefile(CONFIG.PerfProfileFile, HttpService:JSONEncode(tbl))
+		end
+	end)
+	return ok
+end
+
+-- ============================================================================
+-- Module 1 Loader (YespowerTide.luau): Local Repo -> GitHub Raw -> Disk Cache
+-- ============================================================================
+local function loadKernelModuleSource(): (string?, any?)
+	local src: string? = nil
+
+	-- 1. Try local repo file first if executing from workspace/repo folder
+	local okLocal, localSrc = pcall(function()
+		if type(isfile) == "function" and type(readfile) == "function" and isfile("YespowerTide.luau") then
+			return readfile("YespowerTide.luau")
+		end
 		return nil
+	end)
+	if okLocal and type(localSrc) == "string" and #localSrc > 2000 then
+		src = localSrc
 	end
-	local out = table.create(len / 2, 0)
-	local outIdx = 1
-	for i = 1, len, 2 do
-		out[outIdx] = tonumber(clean:sub(i, i + 1), 16) or 0
-		outIdx = outIdx + 1
+
+	-- 2. Fetch latest YespowerTide.luau from GitHub Raw if configured
+	if not src and type(REQ_FUNC) == "function" and trimStr(CONFIG.KernelModuleUrl) ~= "" then
+		local kUrl = trimStr(CONFIG.KernelModuleUrl)
+		if CONFIG.ConfigCacheBust then
+			local sep = kUrl:find("?", 1, true) and "&" or "?"
+			kUrl = kUrl .. sep .. "cb=" .. tostring(math.floor(os.time()))
+		end
+		local okReq, res = pcall(REQ_FUNC, {
+			Url = kUrl,
+			Method = "GET",
+			Headers = { ["Accept"] = "text/plain", ["Cache-Control"] = "no-cache" },
+		})
+		if okReq and type(res) == "table" and res.StatusCode == 200 and type(res.Body) == "string" and #res.Body > 2000 then
+			local trimmed = trimStr(res.Body)
+			if trimmed:sub(1, 1) ~= "<" then
+				src = res.Body
+				pcall(function()
+					if type(writefile) == "function" then
+						writefile(CONFIG.KernelCacheFile, res.Body)
+					end
+				end)
+			end
+		end
+	end
+
+	-- 3. Fallback to cached kernel file on disk
+	if not src then
+		local okCache, cachedSrc = pcall(function()
+			if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG.KernelCacheFile) then
+				return readfile(CONFIG.KernelCacheFile)
+			end
+			return nil
+		end)
+		if okCache and type(cachedSrc) == "string" and #cachedSrc > 2000 then
+			src = cachedSrc
+		end
+	end
+
+	if not src then
+		return nil, nil
+	end
+
+	local loaderFn = loadstring
+	if type(loaderFn) ~= "function" then
+		return nil, nil
+	end
+	local fn, compileErr = loaderFn(src)
+	if type(fn) ~= "function" then
+		debugLog("Kernel compile error: " .. tostring(compileErr))
+		return nil, nil
+	end
+	local okRun, mod = pcall(fn)
+	if not okRun or type(mod) ~= "table" then
+		debugLog("Kernel init error: " .. tostring(mod))
+		return nil, nil
+	end
+	return src, mod
+end
+
+-- ============================================================================
+-- Event-Driven Signals
+-- ============================================================================
+local benchDoneEvent = Instance.new("BindableEvent")
+local netWakeEvent = Instance.new("BindableEvent")
+local mineWakeEvent = Instance.new("BindableEvent")
+local benchCompleted = false
+
+local function waitForBenchmarkGate()
+	if benchCompleted or not isActive() then
+		return
+	end
+	local co = coroutine.running()
+	local conn: RBXScriptConnection? = nil
+	conn = benchDoneEvent.Event:Connect(function()
+		if conn then conn:Disconnect(); conn = nil end
+		if coroutine.status(co) == "suspended" then
+			task.spawn(co)
+		end
+	end)
+	if not benchCompleted and isActive() then
+		coroutine.yield()
+	elseif conn then
+		conn:Disconnect(); conn = nil
+	end
+end
+
+local function releaseBenchmarkGate()
+	benchCompleted = true
+	pcall(function() benchDoneEvent:Fire() end)
+end
+
+local function wakeNetwork()
+	netWakeEvent:Fire()
+end
+
+local function wakeMining()
+	mineWakeEvent:Fire()
+end
+
+local function waitEventWithTimeout(ev: BindableEvent, maxSec: number)
+	if not isActive() or maxSec <= 0 then
+		return
+	end
+	local resumed = false
+	local co = coroutine.running()
+	local conn: RBXScriptConnection? = nil
+	local timerThread: thread? = nil
+
+	conn = ev.Event:Connect(function()
+		if not resumed then
+			resumed = true
+			if conn then conn:Disconnect(); conn = nil end
+			if timerThread then pcall(task.cancel, timerThread); timerThread = nil end
+			if coroutine.status(co) == "suspended" then task.spawn(co) end
+		end
+	end)
+
+	timerThread = task.delay(maxSec, function()
+		if not resumed then
+			resumed = true
+			if conn then conn:Disconnect(); conn = nil end
+			timerThread = nil
+			if coroutine.status(co) == "suspended" then task.spawn(co) end
+		end
+	end)
+
+	coroutine.yield()
+end
+
+if getgenv then
+	getgenv().SILENT_BRIDGE_CLEANUP = function()
+		if CONFIG.Disable3DRendering then
+			pcall(function() RunService:Set3dRenderingEnabled(true) end)
+		end
+		pcall(function() benchDoneEvent:Fire() end)
+		pcall(function() netWakeEvent:Fire() end)
+		pcall(function() mineWakeEvent:Fire() end)
+		pcall(function() benchDoneEvent:Destroy() end)
+		pcall(function() netWakeEvent:Destroy() end)
+		pcall(function() mineWakeEvent:Destroy() end)
+	end
+end
+
+-- ============================================================================
+-- Shared Runtime State & Full 1-Core Minimum Takeover Scheduler
+-- ============================================================================
+local bridgeOnline = false
+local poolOnline = false
+local globalPaused = false
+local currentPoolId = ""
+local currentJob: { [string]: any }? = nil
+local currentJobVersion = 0
+local needLease = false
+local exhaustedLeaseId = -1
+local exhaustedSlotFlags: { [number]: boolean } = {}
+local exhaustedSlotCount = 0
+
+local pendingHashes = 0
+local pendingHits = 0
+local pendingShares: { { jobId: string, nonce: string, result: string } } = {}
+local liveRateHps = 0
+
+local currentFps = 60
+local emaDt = 0.01667
+local baselineFpsGlobal = 60
+local engineFrameSecGlobal = 0.004
+local effectiveTargetFps = CONFIG.TargetFps
+local calibratedMaxSliceSec = CONFIG.MaxSliceSec
+local fullCoreSliceSec = CONFIG.FullCoreTargetSliceSec
+local adaptiveSliceSec = CONFIG.MinSliceSec
+local softCeilingSlice: number? = nil
+local softCeilingSetAt = 0
+local vsyncCliffDetected = false
+local isPausedByFps = false
+local isMiningActive = false
+local spikeCooldownUntil = 0
+local rampHoldoffUntil = 0
+local lastRampAt = 0
+local fastWarmupUntil = 0
+local thermalScale = 1.0
+local thermalThrottleUntil = 0
+local thermalDownscaleCount = 0
+local fpsConn: RBXScriptConnection? = nil
+
+local parallelMode = false
+local bootedWorkerCores = 1
+local activeWorkerCores = 1
+local sharedState: any = nil
+local activePerfProfile: { [string]: any }? = nil
+
+local function computeEffectiveTargetFps(baseFps: number): number
+	if baseFps >= (CONFIG.TargetFps + 1.5) then
+		return CONFIG.TargetFps
+	end
+	return math.clamp(math.floor(baseFps * 0.88 * 10) / 10, 20.0, CONFIG.TargetFps)
+end
+
+local function computeCalibratedCeiling(baseFps: number, engSec: number, effTargetFps: number): number
+	if baseFps >= (CONFIG.TargetFps + 5.0) then
+		return CONFIG.MaxSliceSec
+	end
+	local frameBudget = 1.0 / math.max(effTargetFps, 15.0)
+	local headroom = math.max(CONFIG.MinSliceSec, frameBudget - math.max(engSec, 0.0012) - 0.0008)
+	return math.clamp(headroom, CONFIG.MinSliceSec, CONFIG.MaxSliceSec)
+end
+
+local function getPlayableSchedule(fps: number): (number, number, number, string)
+	-- Full-core minimum takeover mode: guaranteed 1 full core minimum at ~97-99% duty cycle
+	if CONFIG.TakeoverMode == "full_core" then
+		local slice = math.clamp(fullCoreSliceSec, CONFIG.FullCoreMinSliceSec, CONFIG.FullCoreMaxSliceSec)
+		local pct = math.clamp(math.round((slice / (slice + math.max(engineFrameSecGlobal, 0.002))) * 100), 90, 99)
+		return slice, 0, pct, "FULL_CORE"
+	end
+
+	-- Optional FPS-governed mode (if switched remotely via GitHub Config)
+	if isPausedByFps or fps <= CONFIG.PauseBelowFps then
+		return 0, 0, 0, "FPS_PAUSED"
+	elseif os.clock() < spikeCooldownUntil then
+		return CONFIG.LowFpsSliceSec, 1, 4, "THROTTLED"
+	elseif fps < 14 then
+		return math.min(adaptiveSliceSec, CONFIG.LowFpsSliceSec), 1, 5, "THROTTLED"
+	elseif fps < 22 and baselineFpsGlobal >= 26 then
+		return math.clamp(adaptiveSliceSec, CONFIG.LowFpsSliceSec, math.max(CONFIG.MinSliceSec, 0.0016)), 1, 8, "THROTTLED"
+	else
+		local maxAllowed = math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale
+		local slice = math.clamp(adaptiveSliceSec, CONFIG.LowFpsSliceSec, math.max(CONFIG.LowFpsSliceSec, maxAllowed))
+		local frameRef = math.max(emaDt, 0.01667)
+		local pct = math.clamp(math.round((slice / frameRef) * 100), 2, 95)
+		local state = (fps < (effectiveTargetFps - 3.0) and slice <= (CONFIG.MinSliceSec * 1.15)) and "THROTTLED" or "MINING"
+		return slice, 0, pct, state
+	end
+end
+
+local function syncSharedBudgetNow()
+	if not parallelMode or not sharedState then
+		return
+	end
+	local sliceBudgetSec, frameSkip = getPlayableSchedule(currentFps)
+	local jobLeaseId = currentJob and (currentJob.leaseId or 0) or -1
+	local allExhausted = (jobLeaseId == exhaustedLeaseId) and (exhaustedSlotCount >= activeWorkerCores)
+	local canRun = bridgeOnline and poolOnline and (not globalPaused) and (sliceBudgetSec > 0) and (currentJob ~= nil) and (not allExhausted)
+
+	sharedState.activeWorkers = activeWorkerCores
+	if canRun then
+		sharedState.active = 1
+		sharedState.sliceBudgetSec = sliceBudgetSec
+		sharedState.frameSkip = frameSkip
+	else
+		sharedState.active = 0
+		sharedState.sliceBudgetSec = 0
+	end
+	SharedTable.increment(sharedState, "ctrlEpoch", 1)
+end
+
+do
+	local frames = 0
+	local lastTick = os.clock()
+	local spikeWindowStart = lastTick
+	local spikeCount = 0
+	local worstDtInWindow = 0
+	local resumeHoldTicks = 0
+	local cleanHoldTicks = 0
+	local cleanStreakStart = 0
+	local prevWindowFps = 60
+
+	fpsConn = RunService.RenderStepped:Connect(function(dt: number)
+		if not isActive() then
+			if fpsConn then fpsConn:Disconnect(); fpsConn = nil end
+			return
+		end
+
+		local clampedDt = math.clamp(dt, 0.001, 2.0)
+		local dtAlpha = (clampedDt > emaDt) and 0.35 or 0.08
+		emaDt = emaDt + dtAlpha * (clampedDt - emaDt)
+		if clampedDt > worstDtInWindow then
+			worstDtInWindow = clampedDt
+		end
+
+		local now = os.clock()
+		frames = frames + 1
+		local elapsed = now - lastTick
+
+		if CONFIG.TakeoverMode == "full_core" then
+			if elapsed >= 0.40 then
+				local instFps = frames / elapsed
+				frames = 0
+				lastTick = now
+				currentFps = currentFps + 0.30 * (instFps - currentFps)
+				worstDtInWindow = 0
+			end
+			return
+		end
+
+		if isMiningActive then
+			local spikeThresh = math.max(CONFIG.LagSpikeDtSec, emaDt * 2.4)
+			if clampedDt > spikeThresh then
+				spikeCooldownUntil = now + CONFIG.LagSpikeCooldownSec
+				rampHoldoffUntil = now + 1.5
+				spikeCount = spikeCount + 1
+				cleanHoldTicks = 0
+				cleanStreakStart = 0
+				adaptiveSliceSec = math.max(CONFIG.LowFpsSliceSec, adaptiveSliceSec * 0.68)
+				syncSharedBudgetNow()
+			end
+		end
+
+		if (now - spikeWindowStart) >= 10 then
+			if spikeCount >= 4 then
+				thermalScale = math.max(0.55, thermalScale * 0.80)
+				thermalThrottleUntil = now + 15
+				thermalDownscaleCount = thermalDownscaleCount + 1
+				if bootedWorkerCores > 1 and activeWorkerCores > CONFIG.MinCores then
+					activeWorkerCores = math.max(CONFIG.MinCores, activeWorkerCores - 1)
+				end
+			elseif now > thermalThrottleUntil then
+				thermalScale = math.min(1.0, thermalScale + 0.12)
+			end
+			spikeCount = 0
+			spikeWindowStart = now
+		end
+
+		if elapsed >= 0.30 then
+			local instFps = frames / elapsed
+			frames = 0
+			lastTick = now
+
+			local fAlpha = (instFps < currentFps) and 0.40 or 0.18
+			currentFps = currentFps + fAlpha * (instFps - currentFps)
+
+			if not isMiningActive then
+				prevWindowFps = instFps
+				worstDtInWindow = 0
+				return
+			end
+
+			local effTarget = effectiveTargetFps
+			local holdLow = math.max(CONFIG.ResumeAtFps + 1, effTarget - 0.8)
+
+			if not isPausedByFps and currentFps <= CONFIG.PauseBelowFps then
+				isPausedByFps = true
+				resumeHoldTicks = 0; cleanHoldTicks = 0; cleanStreakStart = 0
+				adaptiveSliceSec = CONFIG.LowFpsSliceSec
+				activeWorkerCores = CONFIG.MinCores
+				syncSharedBudgetNow()
+			elseif isPausedByFps then
+				if currentFps >= CONFIG.ResumeAtFps then
+					resumeHoldTicks = resumeHoldTicks + 1
+					if resumeHoldTicks >= 2 then
+						isPausedByFps = false
+						resumeHoldTicks = 0
+						local resumeTarget = softCeilingSlice and (softCeilingSlice * 0.65) or (CONFIG.MinSliceSec * 1.8)
+						adaptiveSliceSec = math.clamp(resumeTarget, CONFIG.MinSliceSec, math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale)
+						rampHoldoffUntil = now + 1.2
+						syncSharedBudgetNow()
+					end
+				else
+					resumeHoldTicks = 0
+				end
+			elseif now >= spikeCooldownUntil then
+				local effectiveMax = math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale
+				local effectiveMin = (currentFps < 22 and baselineFpsGlobal >= 26) and CONFIG.LowFpsSliceSec or CONFIG.MinSliceSec
+
+				if currentFps >= effTarget then
+					local cleanWindow = worstDtInWindow < math.max(0.055, emaDt * 2.15)
+					if cleanWindow then
+						if cleanStreakStart == 0 then cleanStreakStart = now end
+						cleanHoldTicks = cleanHoldTicks + 1
+						local decayNeed = vsyncCliffDetected and CONFIG.SoftCeilingDecaySec or 3.5
+						if softCeilingSlice and (now - softCeilingSetAt) >= decayNeed and (now - cleanStreakStart) >= 2.5 then
+							if vsyncCliffDetected then
+								softCeilingSlice = math.min(effectiveMax, softCeilingSlice * 1.03)
+								softCeilingSetAt = now
+							else
+								softCeilingSlice = nil
+							end
+						end
+						if bootedWorkerCores > activeWorkerCores and thermalScale >= 0.88 and cleanHoldTicks >= 3 then
+							activeWorkerCores = math.min(bootedWorkerCores, activeWorkerCores + 1)
+							cleanHoldTicks = 0
+							syncSharedBudgetNow()
+						end
+					else
+						cleanHoldTicks = 0
+						cleanStreakStart = 0
+					end
+
+					local rampPeriod = (now < fastWarmupUntil) and 0.28 or CONFIG.RampIntervalSec
+					if cleanWindow and now >= rampHoldoffUntil and (now - lastRampAt) >= rampPeriod then
+						local excessFps = currentFps - effTarget
+						local excessRatio = math.clamp(excessFps / math.max(effTarget, 1.0), 0.02, 1.50)
+						local step: number
+						if softCeilingSlice and adaptiveSliceSec >= (softCeilingSlice * 0.92) then
+							step = 0.00022 + excessRatio * 0.00040
+						elseif excessFps >= 12.0 then
+							step = 0.00105 + excessRatio * 0.00135
+						elseif excessFps >= 4.0 then
+							step = 0.00050 + excessRatio * 0.00100
+						else
+							step = 0.00025 + excessRatio * 0.00065
+						end
+						if now < fastWarmupUntil then
+							step = step * 1.50
+						end
+						local nextSlice = math.clamp(adaptiveSliceSec + step, effectiveMin, effectiveMax)
+						if nextSlice ~= adaptiveSliceSec then
+							adaptiveSliceSec = nextSlice
+							lastRampAt = now
+							syncSharedBudgetNow()
+						end
+					end
+				elseif currentFps < holdLow then
+					cleanHoldTicks = 0
+					cleanStreakStart = 0
+					if prevWindowFps >= 55.0 and instFps <= 34.0 and baselineFpsGlobal >= 56.0 and baselineFpsGlobal <= 63.0 then
+						vsyncCliffDetected = true
+					end
+					if adaptiveSliceSec > (CONFIG.MinSliceSec * 1.15) then
+						softCeilingSlice = adaptiveSliceSec * 0.93
+						softCeilingSetAt = now
+					end
+					local errRatio = math.clamp((effTarget - currentFps) / math.max(effTarget, 1.0), 0.05, 0.60)
+					local cut = math.max(0.00025, adaptiveSliceSec * errRatio * 0.62)
+					adaptiveSliceSec = math.max(effectiveMin, adaptiveSliceSec - cut)
+					rampHoldoffUntil = now + 1.5
+					if bootedWorkerCores > 1 and activeWorkerCores > CONFIG.MinCores and adaptiveSliceSec <= (effectiveMin * 1.25) and currentFps < (effTarget - 5.0) then
+						activeWorkerCores = math.max(CONFIG.MinCores, activeWorkerCores - 1)
+					end
+					syncSharedBudgetNow()
+				end
+			end
+
+			prevWindowFps = instFps
+			worstDtInWindow = 0
+		end
+	end)
+	if getgenv then
+		getgenv().SILENT_BRIDGE_FPS_CONN = fpsConn
+	end
+end
+
+-- ============================================================================
+-- GitHub Raw Config Loader
+-- ============================================================================
+local lastConfigFetchAt = -999
+
+local function applyConfigRecalibration()
+	effectiveTargetFps = computeEffectiveTargetFps(baselineFpsGlobal)
+	CONFIG.TargetDeadbandLowFps = math.max(CONFIG.ResumeAtFps + 1, effectiveTargetFps - 0.8)
+	CONFIG.BoostAboveFps = effectiveTargetFps
+	calibratedMaxSliceSec = computeCalibratedCeiling(baselineFpsGlobal, engineFrameSecGlobal, effectiveTargetFps)
+	adaptiveSliceSec = math.clamp(adaptiveSliceSec, CONFIG.MinSliceSec, math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec))
+	bootedWorkerCores = math.min(bootedWorkerCores, CONFIG.MaxCores)
+	activeWorkerCores = math.clamp(activeWorkerCores, CONFIG.MinCores, CONFIG.MaxCores)
+	if parallelMode and sharedState then
+		sharedState.activeWorkers = activeWorkerCores
+		syncSharedBudgetNow()
+	end
+end
+
+local function fetchRemoteConfig(force: boolean): (boolean, boolean)
+	if type(REQ_FUNC) ~= "function" then return false, false end
+	local rawCfgUrl = trimStr(CONFIG.ConfigRawUrl)
+	if rawCfgUrl == "" then return false, false end
+
+	local now = os.clock()
+	if not force and (now - lastConfigFetchAt) < CONFIG.ConfigMinRefreshIntervalSec then
+		return false, false
+	end
+	lastConfigFetchAt = now
+
+	local reqUrl = rawCfgUrl
+	if CONFIG.ConfigCacheBust then
+		local sep = reqUrl:find("?", 1, true) and "&" or "?"
+		reqUrl = reqUrl .. sep .. "cb=" .. tostring(math.floor(os.time())) .. "_" .. tostring(math.random(1000, 9999))
+	end
+
+	local ok, res = pcall(REQ_FUNC, {
+		Url = reqUrl,
+		Method = "GET",
+		Headers = { ["Accept"] = "application/json", ["Cache-Control"] = "no-cache" },
+	})
+	if not ok or type(res) ~= "table" or res.StatusCode ~= 200 or type(res.Body) ~= "string" then
+		return false, false
+	end
+
+	local trimmedBody = trimStr(res.Body)
+	if trimmedBody == "" or trimmedBody:sub(1, 1) == "<" then return false, false end
+
+	local decOk, data = pcall(function() return HttpService:JSONDecode(trimmedBody) end)
+	if not decOk or type(data) ~= "table" then return false, false end
+
+	local newUrl = normalizeHttpUrl(data.bridgeUrl or data.BridgeUrl or data.url or data.Url)
+	local newKey = trimStr(data.bridgeKey or data.BridgeKey or data.pass or data.Pass or data.key or data.Key)
+	if not newUrl or newKey == "" then return false, false end
+
+	local changed = (newUrl ~= CONFIG.BridgeUrl) or (newKey ~= CONFIG.BridgeKey)
+	CONFIG.BridgeUrl = newUrl
+	CONFIG.BridgeKey = newKey
+
+	local newKernelUrl = normalizeHttpUrl(data.kernelUrl or data.KernelModuleUrl)
+	if newKernelUrl then CONFIG.KernelModuleUrl = newKernelUrl end
+
+	local hb = tonumber(data.heartbeatSec or data.HeartbeatSec)
+	if hb then CONFIG.HeartbeatSec = math.clamp(hb, 2, 25) end
+	local rd = tonumber(data.retryDelaySec or data.RetryDelaySec)
+	if rd then
+		CONFIG.RetryDelaySec = math.clamp(rd, 2, 60)
+		CONFIG.ConfigMinRefreshIntervalSec = math.max(1, CONFIG.RetryDelaySec - 1)
+	end
+	local tMode = trimStr(data.takeoverMode or data.TakeoverMode):lower()
+	if tMode == "full_core" or tMode == "fps_governed" then
+		CONFIG.TakeoverMode = tMode
+	end
+	local fcSlice = tonumber(data.fullCoreSliceSec or data.FullCoreSliceSec)
+	if fcSlice then
+		fullCoreSliceSec = math.clamp(fcSlice, CONFIG.FullCoreMinSliceSec, CONFIG.FullCoreMaxSliceSec)
+	end
+	local sweepSec = tonumber(data.benchCoreSweepSec or data.BenchCoreSweepSec)
+	if sweepSec then
+		CONFIG.BenchCoreSweepSec = math.clamp(sweepSec, 0.25, 300.0)
+	end
+	if type(data.disable3DRendering) == "boolean" then
+		CONFIG.Disable3DRendering = data.disable3DRendering
+	elseif type(data.Disable3DRendering) == "boolean" then
+		CONFIG.Disable3DRendering = data.Disable3DRendering
+	end
+	local pFps = tonumber(data.pauseBelowFps or data.PauseBelowFps)
+	if pFps then CONFIG.PauseBelowFps = math.clamp(pFps, 1, 30) end
+	local rFps = tonumber(data.resumeAtFps or data.ResumeAtFps)
+	if rFps then CONFIG.ResumeAtFps = math.clamp(rFps, CONFIG.PauseBelowFps + 1, 60) end
+	local tFps = tonumber(data.targetFps or data.TargetFps or data.boostAboveFps or data.BoostAboveFps)
+	if tFps then CONFIG.TargetFps = math.clamp(tFps, 20, 120) end
+	local maxSlice = tonumber(data.maxSliceSec or data.MaxSliceSec)
+	if maxSlice then
+		CONFIG.MaxSliceSec = math.clamp(maxSlice, 0.0005, 0.032)
+		CONFIG.MinSliceSec = math.min(CONFIG.MinSliceSec, CONFIG.MaxSliceSec)
+	end
+	local minSlice = tonumber(data.minSliceSec or data.MinSliceSec)
+	if minSlice then CONFIG.MinSliceSec = math.clamp(minSlice, 0.0003, CONFIG.MaxSliceSec) end
+	local rampInt = tonumber(data.rampIntervalSec or data.RampIntervalSec)
+	if rampInt then CONFIG.RampIntervalSec = math.clamp(rampInt, 0.25, 5.0) end
+	local minC = tonumber(data.minCores or data.MinCores)
+	if minC then CONFIG.MinCores = math.clamp(math.floor(minC), 1, 6) end
+	local maxC = tonumber(data.maxCores or data.MaxCores)
+	if maxC then CONFIG.MaxCores = math.clamp(math.floor(maxC), CONFIG.MinCores, 6) end
+	if type(data.debug) == "boolean" then CONFIG.Debug = data.debug elseif type(data.Debug) == "boolean" then CONFIG.Debug = data.Debug end
+
+	applyConfigRecalibration()
+	debugLog("GitHub config synced -> " .. CONFIG.BridgeUrl .. (changed and " [UPDATED]" or ""))
+	return true, changed
+end
+
+-- ============================================================================
+-- Clock Sync + HMAC-Signed HTTP Helpers
+-- ============================================================================
+local clockOffset = 0
+local lastClockSyncAt = 0
+local nonceCounter = 0
+
+local function makeNonce(): string
+	nonceCounter = nonceCounter + 1
+	return tostring(myRunId) .. "_" .. tostring(math.random(100000, 999999)) .. "_" .. tostring(nonceCounter) .. "_" .. tostring(math.floor(os.clock() * 1000) % 100000)
+end
+
+local function syncBridgeClock(): boolean
+	if type(REQ_FUNC) ~= "function" then return false end
+	local ok, res = pcall(REQ_FUNC, {
+		Url = CONFIG.BridgeUrl .. "/time",
+		Method = "GET",
+		Headers = { ["Accept"] = "application/json", ["X-Pinggy-No-Screen"] = "true" },
+	})
+	if not ok or type(res) ~= "table" or res.StatusCode ~= 200 or type(res.Body) ~= "string" then return false end
+	local bodyTrim = trimStr(res.Body)
+	if bodyTrim == "" or bodyTrim:sub(1, 1) == "<" then return false end
+	local decOk, data = pcall(function() return HttpService:JSONDecode(bodyTrim) end)
+	if decOk and type(data) == "table" and data.ok and type(data.serverTime) == "number" then
+		clockOffset = math.floor(data.serverTime) - math.floor(os.time())
+		lastClockSyncAt = os.clock()
+		return true
+	end
+	return false
+end
+
+local function httpCall(method: string, endpoint: string, bodyTable: any): (boolean, any)
+	if type(REQ_FUNC) ~= "function" then return false, nil end
+	local bodyStr = ""
+	if bodyTable ~= nil then
+		local encOk, enc = pcall(function() return HttpService:JSONEncode(bodyTable) end)
+		if not encOk then return false, nil end
+		bodyStr = enc
+	end
+
+	local signPath = endpoint:match("^([^?]+)") or endpoint
+	local function sendOnce()
+		local tsStr = tostring(math.floor(os.time()) + clockOffset)
+		local nonce = makeNonce()
+		local payloadToSign = method .. "\n" .. signPath .. "\n" .. tsStr .. "\n" .. nonce .. "\n" .. bodyStr
+		local sigHex = hmacSha256Hex(CONFIG.BridgeKey, payloadToSign)
+		local headers = {
+			["Accept"] = "application/json",
+			["X-Pinggy-No-Screen"] = "true",
+			["X-Bridge-Ts"] = tsStr,
+			["X-Bridge-Nonce"] = nonce,
+			["X-Bridge-Sig"] = sigHex,
+		}
+		if bodyStr ~= "" then headers["Content-Type"] = "application/json" end
+		return pcall(REQ_FUNC, {
+			Url = CONFIG.BridgeUrl .. endpoint,
+			Method = method,
+			Headers = headers,
+			Body = bodyStr ~= "" and bodyStr or nil,
+		})
+	end
+
+	local ok, res = sendOnce()
+	if not ok or type(res) ~= "table" or type(res.Body) ~= "string" then return false, nil end
+	if res.StatusCode == 401 then
+		if syncBridgeClock() then
+			ok, res = sendOnce()
+			if not ok or type(res) ~= "table" or type(res.Body) ~= "string" then return false, nil end
+		else
+			return false, nil
+		end
+	end
+	if res.StatusCode ~= 200 then return false, nil end
+	local bodyTrim = trimStr(res.Body)
+	if bodyTrim == "" or bodyTrim:sub(1, 1) == "<" then return false, nil end
+	local decOk, data = pcall(function() return HttpService:JSONDecode(bodyTrim) end)
+	if decOk and type(data) == "table" and data.ok then return true, data end
+	return false, nil
+end
+
+local startupPrinted = false
+local function reportStartupOnce(connectedOk: boolean)
+	if startupPrinted or not isActive() then return end
+	startupPrinted = true
+	print(connectedOk and "DSgood" or "DSbad")
+end
+
+-- ============================================================================
+-- Delta Actor Discovery (getactors + getallactors)
+-- ============================================================================
+local function collectCandidateActors(): { any }
+	local out: { any } = {}
+	local seen: { [any]: boolean } = {}
+	local function addList(list: any)
+		if type(list) ~= "table" then return end
+		for _, act in ipairs(list) do
+			if act ~= nil and not seen[act] then
+				seen[act] = true
+				table.insert(out, act)
+			end
+		end
+	end
+	if type(getactors) == "function" then
+		local ok, res = pcall(getactors)
+		if ok then addList(res) end
+	end
+	if #out < CONFIG.MaxCores and type(getallactors) == "function" then
+		local okAll, resAll = pcall(getallactors)
+		if okAll then addList(resAll) end
 	end
 	return out
 end
 
-local function buildTargetWordsLE(targetHex: string): { number }
-	local words = table.create(8, 0xFFFFFFFF)
-	local raw = hexToBytes(targetHex)
-	local tBytes = table.create(32, 0xFF)
-	if raw and #raw == 4 then
-		for i = 1, 4 do tBytes[28 + i] = raw[i] end
-	elseif raw and #raw == 8 then
-		for i = 1, 8 do tBytes[24 + i] = raw[i] end
-	elseif raw and #raw == 32 then
-		for i = 1, 32 do tBytes[i] = raw[i] end
-	else
-		tBytes[29] = 0xFF; tBytes[30] = 0xFF; tBytes[31] = 0x0F; tBytes[32] = 0x00
-	end
-	for i = 1, 8 do
-		local o = (i - 1) * 4 + 1
-		words[i] = bit32.bor(
-			bit32.bor(tBytes[o], bit32.lshift(tBytes[o + 1], 8)),
-			bit32.bor(bit32.lshift(tBytes[o + 2], 16), bit32.lshift(tBytes[o + 3], 24))
-		)
-	end
-	return words
-end
-
-local function hashMeetsTargetLE(H: { number }, targetWords: { number }): boolean
-	for i = 8, 1, -1 do
-		local hw = bswap32(H[i])
-		local tw = targetWords[i]
-		if hw < tw then
-			return true
-		elseif hw > tw then
-			return false
-		end
-	end
-	return true
-end
-
-local function digestWordsToHex(H: { number }): string
-	return string.format("%08x%08x%08x%08x%08x%08x%08x%08x", H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8])
-end
-
-local function permuteB128ToX1(B: buffer, X1: buffer)
-	for k = 0, 1 do
-		local kb = k * 64
-		buffer.writeu32(X1, kb,      buffer.readu32(B, kb));      buffer.writeu32(X1, kb + 4,  buffer.readu32(B, kb + 20))
-		buffer.writeu32(X1, kb + 8,  buffer.readu32(B, kb + 40)); buffer.writeu32(X1, kb + 12, buffer.readu32(B, kb + 60))
-		buffer.writeu32(X1, kb + 16, buffer.readu32(B, kb + 16)); buffer.writeu32(X1, kb + 20, buffer.readu32(B, kb + 36))
-		buffer.writeu32(X1, kb + 24, buffer.readu32(B, kb + 56)); buffer.writeu32(X1, kb + 28, buffer.readu32(B, kb + 12))
-		buffer.writeu32(X1, kb + 32, buffer.readu32(B, kb + 32)); buffer.writeu32(X1, kb + 36, buffer.readu32(B, kb + 52))
-		buffer.writeu32(X1, kb + 40, buffer.readu32(B, kb + 8));  buffer.writeu32(X1, kb + 44, buffer.readu32(B, kb + 28))
-		buffer.writeu32(X1, kb + 48, buffer.readu32(B, kb + 48)); buffer.writeu32(X1, kb + 52, buffer.readu32(B, kb + 4))
-		buffer.writeu32(X1, kb + 56, buffer.readu32(B, kb + 24)); buffer.writeu32(X1, kb + 60, buffer.readu32(B, kb + 44))
-	end
-end
-
-local function readBlock15KeyWords(X: buffer, WBuf: buffer)
-	buffer.writeu32(WBuf, 0,  bit32.bxor(bswap32(buffer.readu32(X, 960)),  0x36363636))
-	buffer.writeu32(WBuf, 4,  bit32.bxor(bswap32(buffer.readu32(X, 1012)), 0x36363636))
-	buffer.writeu32(WBuf, 8,  bit32.bxor(bswap32(buffer.readu32(X, 1000)), 0x36363636))
-	buffer.writeu32(WBuf, 12, bit32.bxor(bswap32(buffer.readu32(X, 988)),  0x36363636))
-	buffer.writeu32(WBuf, 16, bit32.bxor(bswap32(buffer.readu32(X, 976)),  0x36363636))
-	buffer.writeu32(WBuf, 20, bit32.bxor(bswap32(buffer.readu32(X, 964)),  0x36363636))
-	buffer.writeu32(WBuf, 24, bit32.bxor(bswap32(buffer.readu32(X, 1016)), 0x36363636))
-	buffer.writeu32(WBuf, 28, bit32.bxor(bswap32(buffer.readu32(X, 1004)), 0x36363636))
-	buffer.writeu32(WBuf, 32, bit32.bxor(bswap32(buffer.readu32(X, 992)),  0x36363636))
-	buffer.writeu32(WBuf, 36, bit32.bxor(bswap32(buffer.readu32(X, 980)),  0x36363636))
-	buffer.writeu32(WBuf, 40, bit32.bxor(bswap32(buffer.readu32(X, 968)),  0x36363636))
-	buffer.writeu32(WBuf, 44, bit32.bxor(bswap32(buffer.readu32(X, 1020)), 0x36363636))
-	buffer.writeu32(WBuf, 48, bit32.bxor(bswap32(buffer.readu32(X, 1008)), 0x36363636))
-	buffer.writeu32(WBuf, 52, bit32.bxor(bswap32(buffer.readu32(X, 996)),  0x36363636))
-	buffer.writeu32(WBuf, 56, bit32.bxor(bswap32(buffer.readu32(X, 984)),  0x36363636))
-	buffer.writeu32(WBuf, 60, bit32.bxor(bswap32(buffer.readu32(X, 972)),  0x36363636))
-end
-
-local function xorKey64IpadToOpad(WBuf: buffer)
-	for bo = 0, 60, 4 do
-		buffer.writeu32(WBuf, bo, bit32.bxor(buffer.readu32(WBuf, bo), 0x6a6a6a6a))
-	end
-end
-
 -- ============================================================================
--- Shared Core State Factory (Zero-Copy Phase 3 + +64B Cache-Line Padding)
+-- Parallel Actor Boot + Big-Core Sweep (2 -> 3 -> 4..6) + VSync-Immune Probe
 -- ============================================================================
-export type WorkerBuffers = {
-	ypV: buffer,
-	ypS0: buffer,
-	ypS1: buffer,
-	ypS2: buffer,
-	ypB: buffer,
-	ypX: buffer,
-	ypX1: buffer,
-}
+local sharedKey = "DS_TIDE_SHARED_" .. tostring(myRunId)
+local commEvents: { any } = {}
 
-local function allocateWorkerBuffers(): WorkerBuffers
-	return {
-		ypV = buffer.create(2049 * 1024 + 64),
-		ypS0 = buffer.create(32768 + 64),
-		ypS1 = buffer.create(32768 + 64),
-		ypS2 = buffer.create(32768 + 64),
-		ypB = buffer.create(128 + 64),
-		ypX = buffer.create(1024 + 64),
-		ypX1 = buffer.create(128 + 64),
+local function bootAndSweepActors(
+	kernelSource: string,
+	actors: { any },
+	secPerStep: number,
+	secPerSalsa: number,
+	selectedKernel: string,
+	exactWeight: number,
+	singleCoreHps: number,
+	maxBatchSteps: number,
+	savedOptimalCores: number?,
+	skipSweep: boolean
+): (boolean, any, { string }, { RBXScriptConnection }, number, number, { any }, number)
+	if #actors <= 0 or type(run_on_actor) ~= "function" or type(create_comm_channel) ~= "function" then
+		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
+	end
+	local okReg, SharedTableRegistry = pcall(game.GetService, game, "SharedTableRegistry")
+	if type(SharedTable) ~= "table" or not okReg or not SharedTableRegistry then
+		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
+	end
+
+	local maxTryCores = skipSweep and math.clamp(savedOptimalCores or 1, CONFIG.MinCores, math.min(CONFIG.MaxCores, #actors))
+		or math.clamp(CONFIG.MaxCores, CONFIG.MinCores, math.min(6, #actors))
+
+	local initTable: { [string]: any } = {
+		runId = myRunId,
+		ctrlEpoch = 1,
+		jobEpoch = 1,
+		active = 0,
+		activeWorkers = 1,
+		sliceBudgetSec = 0,
+		frameSkip = 0,
+		jobVer = 0,
+		leaseId = 0,
+		cleanJobs = 1,
+		nextNonce = 0,
+		nonceEnd = 0,
+		chunkSize = 64,
+		kernelMode = (selectedKernel == "unrolled") and 1 or 0,
+		maxBatchSteps = maxBatchSteps,
+		jobId = "",
+		blob = "",
+		target = "",
+		hits = 0,
+		initSecPerStep = secPerStep,
+		initSecPerSalsa = secPerSalsa,
+		benchMode = 0,
+		benchGen = 0,
+		benchActiveW = 1,
+		benchSliceSec = CONFIG.BenchCoreSliceSec,
 	}
-end
-
-local function createCoreState(preBuffers: WorkerBuffers?, recordLastDigest: boolean?)
-	local bufs = preBuffers or allocateWorkerBuffers()
-	local ypV  = bufs.ypV
-	local ypS0 = bufs.ypS0
-	local ypS1 = bufs.ypS1
-	local ypS2 = bufs.ypS2
-	local curS0, curS1, curS2 = ypS0, ypS1, ypS2
-	local ypB  = bufs.ypB
-	local ypX  = bufs.ypX
-	local ypX1 = bufs.ypX1
-
-	local ypHdrWords = table.create(20, 0)
-	local ypHdrMidstate = table.create(8, 0)
-	local ypIpadMid = table.create(8, 0)
-	local ypOpadMid = table.create(8, 0)
-	local ypKeyWords = table.create(8, 0)
-	local ypWBuf = buffer.create(256 + 64)
-	local ypWInner = buffer.create(256 + 64)
-	buffer.writeu32(ypWInner, 4, 0x80000000)
-	buffer.writeu32(ypWInner, 60, 544)
-	local ypWOuter = buffer.create(256 + 64)
-	buffer.writeu32(ypWOuter, 32, 0x80000000)
-	buffer.writeu32(ypWOuter, 60, 768)
-
-	local ypHmacH = table.create(8, 0)
-	local ypHmacH2 = table.create(8, 0)
-	local ypShaH = table.create(8, 0)
-	local targetWords = buildTargetWordsLE("")
-
-	local state = {
-		ypV = ypV,
-		ypS0 = ypS0,
-		ypS1 = ypS1,
-		ypS2 = ypS2,
-		curS0 = curS0,
-		curS1 = curS1,
-		curS2 = curS2,
-		ypB = ypB,
-		ypX = ypX,
-		ypX1 = ypX1,
-		activeJobId = "",
-		lastDigestHex = "",
-		keepDigestHex = (recordLastDigest == true),
-		ypPhase = 0,
-		ypStep = 0,
-		ypWrapPow2 = 1,
-		ypWrapMask = 0,
-		wByte = 0,
-		ypB0 = 0,
-		ypB1 = 0,
-		ypB2 = 0,
-		ypB3 = 0,
-	}
-
-	local function prepareJob(jobId: string, blobHex: string, targetHex: string)
-		state.activeJobId = jobId
-		targetWords = buildTargetWordsLE(targetHex)
-		local rawBytes = hexToBytes(blobHex)
-		local headerBytes = table.create(80, 0)
-		if rawBytes then
-			local n = math.min(80, #rawBytes)
-			for i = 1, n do headerBytes[i] = rawBytes[i] end
-		end
-		for wi = 1, 20 do
-			local o = (wi - 1) * 4 + 1
-			ypHdrWords[wi] = bit32.bor(
-				bit32.bor(bit32.lshift(headerBytes[o], 24), bit32.lshift(headerBytes[o + 1], 16)),
-				bit32.bor(bit32.lshift(headerBytes[o + 2], 8), headerBytes[o + 3])
-			)
-		end
-		for i = 1, 8 do ypHdrMidstate[i] = IV_SHA256[i] end
-		sha256CompressHdrFirst(ypHdrMidstate, ypHdrWords, ypWBuf)
-		state.ypPhase = 0
-		state.ypStep = 0
+	for k = 1, 6 do
+		local ks = tostring(k)
+		initTable["h_" .. ks] = 0
+		initTable["s_" .. ks] = 0
+		initTable["bs_" .. ks] = 0
+		initTable["bt_" .. ks] = 0
+	end
+	local maxCandidates = math.min(#actors, 16)
+	for i = 1, maxCandidates do
+		initTable["slot_" .. tostring(i)] = 0
 	end
 
-	local function beginNonce(curNonce: number)
-		state.ypB0 = bit32.band(curNonce, 0xFF)
-		state.ypB1 = bit32.band(bit32.rshift(curNonce, 8), 0xFF)
-		state.ypB2 = bit32.band(bit32.rshift(curNonce, 16), 0xFF)
-		state.ypB3 = bit32.band(bit32.rshift(curNonce, 24), 0xFF)
-		local nonceBE = bswap32(curNonce)
-		for i = 1, 8 do ypShaH[i] = ypHdrMidstate[i] end
-		buffer.writeu32(ypWBuf, 0, ypHdrWords[17])
-		buffer.writeu32(ypWBuf, 4, ypHdrWords[18])
-		buffer.writeu32(ypWBuf, 8, ypHdrWords[19])
-		buffer.writeu32(ypWBuf, 12, nonceBE)
-		buffer.writeu32(ypWBuf, 16, 0x80000000)
-		for bo = 20, 56, 4 do buffer.writeu32(ypWBuf, bo, 0) end
-		buffer.writeu32(ypWBuf, 60, 640)
-		sha256CompressWordsBuf(ypShaH, ypWBuf)
-
-		for i = 1, 8 do
-			ypIpadMid[i] = IV_SHA256[i]
-			buffer.writeu32(ypWBuf, (i - 1) * 4, bit32.bxor(ypShaH[i], 0x36363636))
-		end
-		for bo = 32, 60, 4 do buffer.writeu32(ypWBuf, bo, 0x36363636) end
-		sha256CompressWordsBuf(ypIpadMid, ypWBuf)
-
-		for i = 1, 8 do
-			ypOpadMid[i] = IV_SHA256[i]
-			buffer.writeu32(ypWBuf, (i - 1) * 4, bit32.bxor(ypShaH[i], 0x5c5c5c5c))
-		end
-		for bo = 32, 60, 4 do buffer.writeu32(ypWBuf, bo, 0x5c5c5c5c) end
-		sha256CompressWordsBuf(ypOpadMid, ypWBuf)
-
-		state.ypStep = 1
-		state.ypPhase = 1
+	local okSt, st = pcall(function()
+		local tbl = SharedTable.new(initTable)
+		SharedTableRegistry:SetSharedTable(sharedKey, tbl)
+		return tbl
+	end)
+	if not okSt or not st then
+		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
 	end
 
-	local function runPbkdf2Phase1(): number
-		local step = state.ypStep
-		while step <= 4 do
-			for i = 1, 8 do ypHmacH[i] = ypIpadMid[i] end
-			buffer.writeu32(ypWInner, 0, step)
-			sha256CompressWordsBuf(ypHmacH, ypWInner)
-			for i = 1, 8 do
-				ypHmacH2[i] = ypOpadMid[i]
-				buffer.writeu32(ypWOuter, (i - 1) * 4, ypHmacH[i])
-			end
-			sha256CompressWordsBuf(ypHmacH2, ypWOuter)
-			if step == 1 then
-				for i = 1, 8 do ypKeyWords[i] = ypHmacH2[i] end
-			end
-			local bOff = (step - 1) * 32
-			for i = 1, 8 do
-				buffer.writeu32(ypB, bOff + (i - 1) * 4, bswap32(ypHmacH2[i]))
-			end
-			step = step + 1
-		end
-		permuteB128ToX1(ypB, ypX1)
-		state.curS0, state.curS1, state.curS2 = ypS0, ypS1, ypS2
-		state.ypStep = 0
-		state.ypWrapPow2 = 1
-		state.ypWrapMask = 0
-		state.ypPhase = 2
-		return 4
-	end
+	local readySlots: { string } = {}
+	local slotByKey: { [string]: number } = {}
+	local connByKey: { [string]: RBXScriptConnection } = {}
+	local conns: { RBXScriptConnection } = {}
+	local readyWaitCo: thread? = nil
+	local actorIdx = 1
 
-	local function initR8FromPhase2()
-		buffer.copy(ypV, 0, ypX1, 0, 128)
-		local s0, s1, s2, wB = ypS0, ypS1, ypS2, 0
-		for k = 1, 7 do
-			local dstB = k * 128
-			buffer.copy(ypV, dstB, ypV, dstB - 128, 128)
-			s0, s1, s2, wB = ypBlockmixPwxform10_r1(ypV, dstB, s0, s1, s2, wB)
-		end
-		state.curS0, state.curS1, state.curS2, state.wByte = s0, s1, s2, wB
-		state.ypStep = 0
-		state.ypWrapPow2 = 1
-		state.ypWrapMask = 0
-		state.ypPhase = 3
-	end
-
-	local function finishNonce(): (string?, string?, string?)
-		readBlock15KeyWords(ypX, ypWBuf)
-		for i = 1, 8 do ypHmacH[i] = IV_SHA256[i] end
-		sha256CompressWordsBuf(ypHmacH, ypWBuf)
-
-		for i = 1, 8 do buffer.writeu32(ypWOuter, (i - 1) * 4, ypKeyWords[i]) end
-		sha256CompressWordsBuf(ypHmacH, ypWOuter)
-
-		xorKey64IpadToOpad(ypWBuf)
-		for i = 1, 8 do ypHmacH2[i] = IV_SHA256[i] end
-		sha256CompressWordsBuf(ypHmacH2, ypWBuf)
-
-		for i = 1, 8 do buffer.writeu32(ypWOuter, (i - 1) * 4, ypHmacH[i]) end
-		sha256CompressWordsBuf(ypHmacH2, ypWOuter)
-
-		state.curS0, state.curS1, state.curS2 = ypS0, ypS1, ypS2
-		state.ypPhase = 0
-
-		if state.keepDigestHex then
-			state.lastDigestHex = digestWordsToHex(ypHmacH2)
-		end
-		if hashMeetsTargetLE(ypHmacH2, targetWords) then
-			local hexRes = state.keepDigestHex and state.lastDigestHex or digestWordsToHex(ypHmacH2)
-			return state.activeJobId, string.format("%02x%02x%02x%02x", state.ypB0, state.ypB1, state.ypB2, state.ypB3), hexRes
-		end
-		return nil, nil, nil
-	end
-
-	return state, prepareJob, beginNonce, runPbkdf2Phase1, initR8FromPhase2, finishNonce
-end
-
--- ============================================================================
--- Mode 1: Parallel Actor Worker (invoked by run_on_actor with 4+ args)
--- ============================================================================
-local _argSlotKey, _argSharedKey, _argExpectedRunId, _argCommId = ...
-if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_argExpectedRunId) == "number" then
-	local RunService = game:GetService("RunService")
-	local SharedTableRegistry = game:GetService("SharedTableRegistry")
-
-	local workerSlotKey: string = _argSlotKey
-	local expectedRunId: number = _argExpectedRunId
-	local st = SharedTableRegistry:GetSharedTable(_argSharedKey)
-	local commChannel = (type(get_comm_channel) == "function" and _argCommId ~= nil) and get_comm_channel(_argCommId) or nil
-
-	local core, prepareJob, beginNonce, runPbkdf2Phase1, initR8FromPhase2, finishNonce = createCoreState(nil, false)
-
-	local cachedCtrlEpoch = -1
-	local cachedJobEpoch = -1
-	local cActive = 0
-	local cActiveWorkers = 1
-	local cSliceBudgetSec = 0
-	local cFrameSkip = 0
-	local cKernelUnrolled = false
-	local cBatchCap = 1024
-
-	local cJobVer = 0
-	local cLeaseId = 0
-	local cCleanJobs = true
-	local cNonceEnd = 0
-	local cChunkSize = 64
-	local cJobId = ""
-	local cBlob = ""
-	local cTarget = ""
-
-	local activeJobVer = -1
-	local activeLeaseId = -1
-	local activeBlob = ""
-	local cachedSlotIdx = 0
-	local slotStr = "0"
-	local nonce = 1
-	local nonceEnd = 0
-	local secPerYpStep = tonumber(st.initSecPerStep) or 0.00018
-	local secPerYpSalsa = tonumber(st.initSecPerSalsa) or 0.000008
-	local skipLeft = 0
-	local exhaustedSentLease = -1
-
-	local localTotalHashes = 0
-	local localTotalSteps10 = 0
-	local lastTelemetryFlush = os.clock()
-
-	local benchInitDone = false
-	local benchStep = 0
-	local benchPow2 = 1
-	local benchMask = 0
-	local benchWByte = 0
-	local benchS0, benchS1, benchS2 = core.ypS0, core.ypS1, core.ypS2
-	local lastBenchGen = -1
-
-	local conn: RBXScriptConnection? = nil
-	local workerAlive = true
-
-	local function syncJobAndClaimNonce(): boolean
-		if cJobVer ~= activeJobVer or cLeaseId ~= activeLeaseId then
-			if cBlob == "" then
-				return false
-			end
-			if cJobVer ~= activeJobVer or cBlob ~= activeBlob then
-				prepareJob(cJobId, cBlob, cTarget)
-				activeBlob = cBlob
-			end
-			activeJobVer = cJobVer
-			activeLeaseId = cLeaseId
-			nonce = 1
-			nonceEnd = 0
-			core.ypPhase = 0
-			core.ypStep = 0
-		end
-		if nonce > nonceEnd then
-			local claimStart = tonumber(SharedTable.increment(st, "nextNonce", cChunkSize)) or (cNonceEnd + 1)
-			if claimStart > cNonceEnd then
-				return false
-			end
-			nonce = claimStart
-			nonceEnd = math.min(cNonceEnd, claimStart + cChunkSize - 1)
-		end
-		return true
-	end
-
-	local function refreshEpochs()
-		local ctrlEpoch = tonumber(st.ctrlEpoch) or 0
-		if ctrlEpoch ~= cachedCtrlEpoch then
-			cachedCtrlEpoch = ctrlEpoch
-			cActive = tonumber(st.active) or 0
-			cActiveWorkers = tonumber(st.activeWorkers) or 1
-			cSliceBudgetSec = tonumber(st.sliceBudgetSec) or 0
-			cFrameSkip = tonumber(st.frameSkip) or 0
-			cKernelUnrolled = (tonumber(st.kernelMode) or 0) == 1
-			cBatchCap = math.clamp(tonumber(st.maxBatchSteps) or 1024, 128, 2048)
-		end
-		local jobEpoch = tonumber(st.jobEpoch) or 0
-		if jobEpoch ~= cachedJobEpoch then
-			cachedJobEpoch = jobEpoch
-			cJobVer = tonumber(st.jobVer) or 0
-			cLeaseId = tonumber(st.leaseId) or 0
-			cCleanJobs = (tonumber(st.cleanJobs) or 1) ~= 0
-			cNonceEnd = tonumber(st.nonceEnd) or 0
-			cChunkSize = math.max(1, tonumber(st.chunkSize) or 64)
-			cJobId = tostring(st.jobId or "")
-			cBlob = tostring(st.blob or "")
-			cTarget = tostring(st.target or "")
-		end
-	end
-
-	local function flushSlotTelemetry(now: number)
-		if cachedSlotIdx > 0 then
-			st["h_" .. slotStr] = localTotalHashes
-			st["s_" .. slotStr] = localTotalSteps10
-			lastTelemetryFlush = now
-		end
-	end
-
-	local function shutdownWorker()
-		workerAlive = false
-		if conn then
-			conn:Disconnect()
-			conn = nil
-		end
-		core = nil :: any
-		benchS0 = nil :: any
-		benchS1 = nil :: any
-		benchS2 = nil :: any
-	end
-
-	local function stepFrame()
-		if not workerAlive or st.runId ~= expectedRunId then
-			shutdownWorker()
-			return
-		end
-
-		if cachedSlotIdx == 0 then
-			local slotAssign = tonumber(st[workerSlotKey]) or 0
-			if slotAssign < 0 then
-				shutdownWorker()
-				return
-			elseif slotAssign > 0 then
-				cachedSlotIdx = slotAssign
-				slotStr = tostring(slotAssign)
-			else
-				return
-			end
-		else
-			local slotAssign = tonumber(st[workerSlotKey]) or cachedSlotIdx
-			if slotAssign < 0 then
-				shutdownWorker()
-				return
-			end
-		end
-
-		-- Multi-frame real 2.19 MiB Yespower cache & Big-Core sweep (runs BEFORE HTTP GET)
-		local bMode = tonumber(st.benchMode) or 0
-		if bMode == 1 then
-			local activeBenchW = tonumber(st.benchActiveW) or 1
-			if cachedSlotIdx > activeBenchW then
-				return
-			end
-			if not benchInitDone then
-				benchInitDone = true
-				for i = 0, 255 do
-					buffer.writeu32(core.ypX, i * 4, bit32.bxor(0x517cc1b7 + i * 0x27d4eb2f, cachedSlotIdx * 0x9e3779b9))
-				end
-				for i = 0, 2048 do
-					buffer.copy(core.ypV, i * 1024, core.ypX, 0, 1024)
-				end
-				for i = 0, 8191 do
-					buffer.writeu32(core.ypS0, i * 4, bit32.bxor(0x9e3779b9 + i * 0x85ebca6b, cachedSlotIdx))
-					buffer.writeu32(core.ypS1, i * 4, bit32.bxor(0xc2b2ae35 + i * 0x27d4eb2f, cachedSlotIdx))
-					buffer.writeu32(core.ypS2, i * 4, bit32.bxor(0x165667b1 + i * 0x9e3779b9, cachedSlotIdx))
-				end
-			end
-			local bGen = tonumber(st.benchGen) or 0
-			if bGen ~= lastBenchGen then
-				lastBenchGen = bGen
-				benchStep = 0
-				benchPow2 = 1
-				benchMask = 0
-				benchWByte = 0
-				benchS0, benchS1, benchS2 = core.ypS0, core.ypS1, core.ypS2
-			end
-			local bSlice = tonumber(st.benchSliceSec) or 0.035
-			local bUnroll = (tonumber(st.kernelMode) or 0) == 1
-			local bNow = os.clock()
-			local bDeadline = bNow + bSlice
-			local doneSteps = 0
-			local sliceCpu = 0
-			while bNow < bDeadline do
-				local rem = bDeadline - bNow
-				local safeN = math.clamp(math.floor((rem * 0.94) / math.max(secPerYpStep, 1e-6)), 1, 512)
-				local stepEnd = math.min(2047, benchStep + safeN - 1)
-				local t0 = bNow
-				if bUnroll then
-					benchPow2, benchMask, benchS0, benchS1, benchS2, benchWByte = runPhase3SliceUnroll(
-						core.ypV, benchS0, benchS1, benchS2, benchStep, stepEnd, benchPow2, benchMask, benchWByte
-					)
-				else
-					benchPow2, benchMask, benchS0, benchS1, benchS2, benchWByte = runPhase3SliceLoop(
-						core.ypV, benchS0, benchS1, benchS2, benchStep, stepEnd, benchPow2, benchMask, benchWByte
-					)
-				end
-				local t1 = os.clock()
-				local dtRun = t1 - t0
-				sliceCpu = sliceCpu + dtRun
-				local nSteps = stepEnd - benchStep + 1
-				doneSteps = doneSteps + nSteps
-				if nSteps > 0 and dtRun > 0 then
-					secPerYpStep = (secPerYpStep * 0.7) + ((dtRun / nSteps) * 0.3)
-				end
-				benchStep = stepEnd + 1
-				if benchStep >= 2048 then
-					benchStep = 0; benchPow2 = 1; benchMask = 0; benchWByte = 0
-					benchS0, benchS1, benchS2 = core.ypS0, core.ypS1, core.ypS2
-				end
-				bNow = t1
-			end
-			local bsKey = "bs_" .. slotStr
-			local btKey = "bt_" .. slotStr
-			st[bsKey] = (tonumber(st[bsKey]) or 0) + doneSteps
-			st[btKey] = (tonumber(st[btKey]) or 0) + sliceCpu
-			return
-		end
-
-		refreshEpochs()
-
-		if cActive ~= 1 then
-			if cActive == -1 then
-				core.ypPhase = 0
-			end
-			return
-		end
-
-		if core.ypPhase == 0 and cachedSlotIdx > cActiveWorkers then
-			return
-		end
-		if cSliceBudgetSec <= 0 then
-			return
-		end
-		if skipLeft > 0 then
-			skipLeft = skipLeft - 1
-			return
-		end
-		skipLeft = cFrameSkip
-
-		if cLeaseId <= 0 or exhaustedSentLease == cLeaseId then
-			return
-		end
-
-		if (cJobVer ~= activeJobVer or cLeaseId ~= activeLeaseId) and not (core.ypPhase > 0 and not cCleanJobs and core.activeJobId ~= "") then
-			if cachedSlotIdx > cActiveWorkers then
-				core.ypPhase = 0
-				core.ypStep = 0
-				return
-			end
-			if not syncJobAndClaimNonce() then
-				exhaustedSentLease = activeLeaseId
-				flushSlotTelemetry(os.clock())
-				if commChannel then
-					task.synchronize()
-					commChannel:Fire("SLOT_EXHAUSTED", activeLeaseId, cachedSlotIdx)
-				end
-				return
-			end
-		end
-
-		local nowT = os.clock()
-		local deadline = nowT + cSliceBudgetSec
-		local sliceHashes = 0
-		local sliceSteps = 0
-		local stepWorkDone = 0
-		local salsaWorkDone = 0
-		local tStepPhase = 0
-		local tSalsaPhase = 0
-		local foundJob, foundNonce, foundRes = nil, nil, nil
-		local hitExhausted = false
-
-		-- Preemption check interval (~45ms max) keeps cleanJobs aborts fast inside 250ms+ slices
-		local preemptStepCap = math.clamp(math.floor(0.045 / math.max(secPerYpStep, 1e-6)), 128, cBatchCap)
-
-		while nowT < deadline do
-			local remSec = deadline - nowT
-			if (sliceSteps > 0 or sliceHashes > 0) and remSec <= (secPerYpStep * 0.35) then
-				break
-			end
-
-			local curPhase = core.ypPhase
-			if curPhase == 0 then
-				refreshEpochs()
-				if cActive ~= 1 or cachedSlotIdx > cActiveWorkers then
-					break
-				end
-				if not syncJobAndClaimNonce() then
-					hitExhausted = true
-					break
-				end
-				local curNonce = nonce
-				nonce = nonce + 1
-				beginNonce(curNonce)
-				nowT = os.clock()
-			elseif curPhase == 1 then
-				sliceSteps = sliceSteps + runPbkdf2Phase1()
-				nowT = os.clock()
-			elseif curPhase == 2 then
-				local safeS = math.clamp(math.floor((remSec * 0.94) / math.max(secPerYpSalsa, 1e-6)), 2, 768)
-				local sStepEnd = math.min(767, core.ypStep + safeS - 1)
-				local ts0 = nowT
-				core.ypWrapPow2, core.ypWrapMask = runPhase2Slice(
-					core.ypS0, core.ypS1, core.ypS2, core.ypX1,
-					core.ypStep, sStepEnd, core.ypWrapPow2, core.ypWrapMask
-				)
-				local ts1 = os.clock()
-				tSalsaPhase = tSalsaPhase + (ts1 - ts0)
-				local doneS = (sStepEnd - core.ypStep + 1)
-				sliceSteps = sliceSteps + doneS * 0.1
-				salsaWorkDone = salsaWorkDone + doneS
-				core.ypStep = sStepEnd + 1
-				if core.ypStep >= 768 then
-					initR8FromPhase2()
-					nowT = os.clock()
-				else
-					nowT = ts1
-				end
-			elseif curPhase == 3 then
-				local safeN = math.clamp(math.floor((remSec * 0.94) / math.max(secPerYpStep, 1e-6)), 1, preemptStepCap)
-				local stepEnd = math.min(2047, core.ypStep + safeN - 1)
-				local tp0 = nowT
-				if cKernelUnrolled then
-					core.ypWrapPow2, core.ypWrapMask, core.curS0, core.curS1, core.curS2, core.wByte = runPhase3SliceUnroll(
-						core.ypV, core.curS0, core.curS1, core.curS2,
-						core.ypStep, stepEnd, core.ypWrapPow2, core.ypWrapMask, core.wByte
-					)
-				else
-					core.ypWrapPow2, core.ypWrapMask, core.curS0, core.curS1, core.curS2, core.wByte = runPhase3SliceLoop(
-						core.ypV, core.curS0, core.curS1, core.curS2,
-						core.ypStep, stepEnd, core.ypWrapPow2, core.ypWrapMask, core.wByte
-					)
-				end
-				local tp1 = os.clock()
-				tStepPhase = tStepPhase + (tp1 - tp0)
-				nowT = tp1
-				local doneN = (stepEnd - core.ypStep + 1)
-				sliceSteps = sliceSteps + doneN
-				stepWorkDone = stepWorkDone + doneN
-				core.ypStep = stepEnd + 1
-				if core.ypStep >= 2048 then
-					buffer.copy(core.ypX, 0, core.ypV, 2048 * 1024, 1024)
-					core.ypStep = 0
-					core.ypPhase = 4
-				elseif (tonumber(st.jobEpoch) or 0) ~= cachedJobEpoch then
-					refreshEpochs()
-					if cCleanJobs and (cJobVer ~= activeJobVer or cLeaseId ~= activeLeaseId) then
-						core.ypPhase = 0
-						core.ypStep = 0
-					end
-				end
-			elseif curPhase == 4 then
-				local safeN = math.clamp(math.floor((remSec * 0.94) / math.max(secPerYpStep, 1e-6)), 1, preemptStepCap)
-				local stepEnd = math.min(683, core.ypStep + safeN - 1)
-				local tp0 = nowT
-				if cKernelUnrolled then
-					core.curS0, core.curS1, core.curS2, core.wByte = runPhase4SliceUnroll(
-						core.ypV, core.ypX, core.curS0, core.curS1, core.curS2, core.ypStep, stepEnd, core.wByte
-					)
-				else
-					core.curS0, core.curS1, core.curS2, core.wByte = runPhase4SliceLoop(
-						core.ypV, core.ypX, core.curS0, core.curS1, core.curS2, core.ypStep, stepEnd, core.wByte
-					)
-				end
-				local tp1 = os.clock()
-				tStepPhase = tStepPhase + (tp1 - tp0)
-				local doneN = (stepEnd - core.ypStep + 1)
-				sliceSteps = sliceSteps + doneN
-				stepWorkDone = stepWorkDone + doneN
-				core.ypStep = stepEnd + 1
-				if core.ypStep >= 684 then
-					local sj, sn, sr = finishNonce()
-					sliceHashes = sliceHashes + 1
-					if sj and sn and sr then
-						foundJob, foundNonce, foundRes = sj, sn, sr
-						break
-					end
-					nowT = os.clock()
-				else
-					nowT = tp1
-					if (tonumber(st.jobEpoch) or 0) ~= cachedJobEpoch then
-						refreshEpochs()
-						if cCleanJobs and (cJobVer ~= activeJobVer or cLeaseId ~= activeLeaseId) then
-							core.ypPhase = 0
-							core.ypStep = 0
+	local function launchNextBatch(targetReady: number): number
+		local launched = 0
+		while actorIdx <= maxCandidates and (#readySlots + launched) < targetReady and isActive() do
+			local actor = actors[actorIdx]
+			local slotKey = "slot_" .. tostring(actorIdx)
+			actorIdx = actorIdx + 1
+			st[slotKey] = 0
+			local okCh, chId, chObj = pcall(create_comm_channel)
+			if okCh and chId ~= nil and chObj then
+				table.insert(commEvents, chObj)
+				local connObj = chObj.Event:Connect(function(kind: string, a: any, b: any, c: any)
+					if not isActive() then return end
+					if kind == "READY" then
+						local sk = tostring(a or "")
+						if sk ~= "" and not slotByKey[sk] then
+							slotByKey[sk] = #readySlots + 1
+							table.insert(readySlots, sk)
+							if #readySlots >= targetReady and readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
+								local co = readyWaitCo; readyWaitCo = nil; task.spawn(co)
+							end
+						end
+					elseif kind == "SHARE" then
+						if type(a) == "string" and type(b) == "string" and type(c) == "string" and #pendingShares < 16 then
+							table.insert(pendingShares, { jobId = a, nonce = b, result = c })
+							wakeNetwork()
+						end
+					elseif kind == "SLOT_EXHAUSTED" then
+						local lid = tonumber(a) or -1
+						local slotNum = tonumber(b) or 0
+						if currentJob and (currentJob.leaseId or 0) == lid then
+							if exhaustedLeaseId ~= lid then
+								exhaustedLeaseId = lid
+								exhaustedSlotFlags = {}
+								exhaustedSlotCount = 0
+							end
+							if slotNum > 0 and not exhaustedSlotFlags[slotNum] then
+								exhaustedSlotFlags[slotNum] = true
+								exhaustedSlotCount = exhaustedSlotCount + 1
+							end
+							if not needLease then
+								needLease = true
+								wakeNetwork()
+							end
+							if exhaustedSlotCount >= activeWorkerCores then
+								wakeMining()
+							end
 						end
 					end
-				end
+				end)
+				connByKey[slotKey] = connObj
+				table.insert(conns, connObj)
+				local okRun = pcall(run_on_actor, actor, kernelSource, slotKey, sharedKey, myRunId, chId)
+				if okRun then launched = launched + 1 end
 			end
 		end
-
-		if stepWorkDone > 0 and tStepPhase > 0 then
-			secPerYpStep = (secPerYpStep * 0.7) + ((tStepPhase / stepWorkDone) * 0.3)
-		end
-		if salsaWorkDone > 0 and tSalsaPhase > 0 then
-			secPerYpSalsa = (secPerYpSalsa * 0.7) + ((tSalsaPhase / salsaWorkDone) * 0.3)
-		end
-
-		localTotalHashes = localTotalHashes + sliceHashes
-		localTotalSteps10 = localTotalSteps10 + math.round(sliceSteps * 10)
-
-		local nowDone = os.clock()
-		if foundJob or hitExhausted or (nowDone - lastTelemetryFlush) >= 0.20 then
-			flushSlotTelemetry(nowDone)
-		end
-
-		if foundJob and foundNonce and foundRes then
-			SharedTable.increment(st, "hits", 1)
-			if commChannel then
-				task.synchronize()
-				commChannel:Fire("SHARE", foundJob, foundNonce, foundRes)
-			end
-		end
-		if hitExhausted then
-			exhaustedSentLease = activeLeaseId
-			if commChannel then
-				task.synchronize()
-				commChannel:Fire("SLOT_EXHAUSTED", activeLeaseId, cachedSlotIdx)
-			end
-		end
+		return launched
 	end
 
-	if commChannel then
-		commChannel:Fire("READY", workerSlotKey)
+	if launchNextBatch(maxTryCores) == 0 then
+		st.active = 0; st.runId = -1
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
 	end
 
-	local okPar, parConn = pcall(function()
-		return RunService.Heartbeat:ConnectParallel(stepFrame)
-	end)
-	if okPar and parConn then
-		conn = parConn
-	else
-		task.spawn(function()
-			while workerAlive and st.runId == expectedRunId do
-				task.desynchronize()
-				stepFrame()
-				RunService.Heartbeat:Wait()
+	if #readySlots < maxTryCores then
+		readyWaitCo = coroutine.running()
+		local tOut = task.delay(0.45, function()
+			if readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
+				local co = readyWaitCo; readyWaitCo = nil; task.spawn(co)
 			end
 		end)
+		coroutine.yield()
+		readyWaitCo = nil
+		pcall(task.cancel, tOut)
 	end
-	return
-end
 
--- ============================================================================
--- Mode 2: Module API (Single-Core Engine + Pre-HTTP Micro-Benchmarks + KAT)
--- ============================================================================
-local function createEngine(
-	onShareFound: (string, string, string) -> (),
-	preBuffers: WorkerBuffers?,
-	initSecPerStep: number?,
-	initSecPerSalsa: number?,
-	useUnrolledKernel: boolean?,
-	maxBatchCap: number?,
-	recordLastDigest: boolean?
-)
-	local core, prepareJob, beginNonce, runPbkdf2Phase1, initR8FromPhase2, finishNonce = createCoreState(preBuffers, recordLastDigest)
-
-	local secPerYpStep = initSecPerStep or 0.00018
-	local secPerYpSalsa = initSecPerSalsa or 0.000008
-	local kernelUnrolled = (useUnrolledKernel == true)
-	local batchCap = math.clamp(maxBatchCap or 1024, 128, 2048)
-
-	local function runSlice(
-		sliceBudgetSec: number,
-		nonce: number,
-		nonceEnd: number,
-		nonceStride: number,
-		stopOnNonceBoundary: () -> boolean,
-		keepAliveFn: () -> boolean
-	): (number, number, number, boolean)
-		local nowT = os.clock()
-		local deadline = nowT + sliceBudgetSec
-		local sliceCount = 0
-		local sliceSteps = 0
-		local stepWorkDone = 0
-		local salsaWorkDone = 0
-		local tStepPhase = 0
-		local tSalsaPhase = 0
-		local exhausted = false
-		local preemptStepCap = math.clamp(math.floor(0.045 / math.max(secPerYpStep, 1e-6)), 128, batchCap)
-
-		while keepAliveFn() do
-			local remSec = deadline - nowT
-			if remSec <= 0 then
-				break
+	while #readySlots < maxTryCores and actorIdx <= maxCandidates and isActive() do
+		if launchNextBatch(maxTryCores) == 0 then break end
+		readyWaitCo = coroutine.running()
+		local tOut = task.delay(0.30, function()
+			if readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
+				local co = readyWaitCo; readyWaitCo = nil; task.spawn(co)
 			end
-			if (sliceSteps > 0 or sliceCount > 0) and remSec <= (secPerYpStep * 0.35) then
-				break
+		end)
+		coroutine.yield()
+		readyWaitCo = nil
+		pcall(task.cancel, tOut)
+	end
+
+	local readyCount = math.min(#readySlots, maxTryCores)
+	if readyCount <= 0 then
+		st.active = 0; st.runId = -1
+		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
+	end
+
+	for idx, sk in ipairs(readySlots) do
+		st[sk] = (idx <= readyCount) and idx or -1
+	end
+
+	if skipSweep then
+		local optimalCores = readyCount
+		st.activeWorkers = optimalCores
+		SharedTable.increment(st, "ctrlEpoch", 1)
+		return true, st, readySlots, conns, optimalCores, singleCoreHps * optimalCores * 0.92, {}, optimalCores
+	end
+
+	local sweepResults: { any } = {}
+	local optimalCores = 1
+	local bestHps = singleCoreHps
+	local detectedConcurrency = readyCount
+
+	if isActive() then
+		local testSliceSec = math.clamp(CONFIG.BenchCoreSliceSec, 0.015, 0.060)
+		st.benchSliceSec = testSliceSec
+
+		-- Warm-up frames for Actor 2.19 MiB buffer fault-in
+		st.benchGen = 1
+		st.benchActiveW = readyCount
+		st.benchMode = 1
+		RunService.Heartbeat:Wait()
+		RunService.Heartbeat:Wait()
+
+		local cpuHps1 = singleCoreHps
+		local startTier = (readyCount >= 2) and 1 or 1
+		for k = startTier, readyCount do
+			if not isActive() then break end
+			for i = 1, readyCount do
+				local is = tostring(i)
+				st["bs_" .. is] = 0
+				st["bt_" .. is] = 0
+			end
+			st.benchGen = k + 10
+			st.benchActiveW = k
+			st.benchMode = 1
+
+			local sweepStart = os.clock()
+			local sweepFrames = 0
+			local worstDt = 0
+			local prevT = sweepStart
+			while isActive() and (sweepFrames < 4 or (os.clock() - sweepStart) < CONFIG.BenchCoreSweepSec) do
+				RunService.Heartbeat:Wait()
+				local nowF = os.clock()
+				local fdt = nowF - prevT
+				prevT = nowF
+				if fdt > worstDt then worstDt = fdt end
+				sweepFrames = sweepFrames + 1
+			end
+			local wallElapsed = math.max(os.clock() - sweepStart, 1e-4)
+			st.benchMode = 0
+
+			local totalSteps = 0
+			local sumCpuSec = 0
+			for i = 1, k do
+				local is = tostring(i)
+				totalSteps = totalSteps + (tonumber(st["bs_" .. is]) or 0)
+				sumCpuSec = sumCpuSec + (tonumber(st["bt_" .. is]) or 0)
 			end
 
-			local curPhase = core.ypPhase
-			if curPhase == 0 then
-				if stopOnNonceBoundary() then
+			local avgActorCpuSec = math.max(sumCpuSec / k, testSliceSec * sweepFrames)
+			local fullCoreDuty = 0.975
+			local cpuNormBurstHps = (totalSteps / exactWeight) / math.max(avgActorCpuSec, 1e-4)
+			local projectedHps = cpuNormBurstHps * fullCoreDuty
+			local sweepWallHps = (totalSteps / exactWeight) / wallElapsed
+
+			if k == 1 then cpuHps1 = math.max(cpuNormBurstHps, 1e-6) end
+			local scaling = cpuNormBurstHps / math.max(cpuHps1, 1e-6)
+			local avgFpsK = sweepFrames / wallElapsed
+
+			table.insert(sweepResults, {
+				cores = k,
+				totalHps = math.floor(sweepWallHps * 1000 + 0.5) / 1000,
+				projectedHps = math.floor(projectedHps * 1000 + 0.5) / 1000,
+				scalingFactor = math.floor(scaling * 100 + 0.5) / 100,
+				avgFps = math.floor(avgFpsK * 10 + 0.5) / 10,
+				worstDtMs = math.floor(worstDt * 10000 + 0.5) / 10,
+			})
+			debugLog(string.format("Sweep %dC: proj=%.2f H/s (%.2fx) wall=%.2f H/s avgFps=%.1f", k, projectedHps, scaling, sweepWallHps, avgFpsK))
+
+			-- Early stop if adding this tier drops throughput due to L3/SLC cache thrashing or Efficiency core drag
+			if k >= 3 and #sweepResults >= 2 then
+				local prevProj = sweepResults[#sweepResults - 1].projectedHps
+				if projectedHps < (prevProj * 0.98) then
+					debugLog(string.format("Sweep peak detected at %dC (%.2f < %.2f); stopping before Efficiency cores", sweepResults[#sweepResults - 1].cores, projectedHps, prevProj))
 					break
 				end
-				if nonce > nonceEnd then
-					exhausted = true
-					break
+			end
+		end
+		st.benchMode = 0
+
+		if #sweepResults > 0 then
+			local bestProjHps = sweepResults[1].projectedHps
+			optimalCores = 1
+			for idx = 2, #sweepResults do
+				local r = sweepResults[idx]
+				-- Require real throughput gain (>= +3%) and avoid sub-linear LITTLE-core collapse
+				if r.projectedHps > (bestProjHps * 1.03) and r.scalingFactor >= (r.cores * 0.55) then
+					bestProjHps = r.projectedHps
+					optimalCores = r.cores
 				end
-				local curNonce = nonce
-				nonce = nonce + nonceStride
-				beginNonce(curNonce)
-				nowT = os.clock()
-			elseif curPhase == 1 then
-				sliceSteps = sliceSteps + runPbkdf2Phase1()
-				nowT = os.clock()
-			elseif curPhase == 2 then
-				local safeS = math.clamp(math.floor((remSec * 0.94) / math.max(secPerYpSalsa, 1e-6)), 2, 768)
-				local sStepEnd = math.min(767, core.ypStep + safeS - 1)
-				local ts0 = nowT
-				core.ypWrapPow2, core.ypWrapMask = runPhase2Slice(
-					core.ypS0, core.ypS1, core.ypS2, core.ypX1,
-					core.ypStep, sStepEnd, core.ypWrapPow2, core.ypWrapMask
-				)
-				local ts1 = os.clock()
-				tSalsaPhase = tSalsaPhase + (ts1 - ts0)
-				local doneS = (sStepEnd - core.ypStep + 1)
-				sliceSteps = sliceSteps + doneS * 0.1
-				salsaWorkDone = salsaWorkDone + doneS
-				core.ypStep = sStepEnd + 1
-				if core.ypStep >= 768 then
-					initR8FromPhase2()
-					nowT = os.clock()
-				else
-					nowT = ts1
+			end
+
+			-- VSync-immune saturation probe (36ms slices) detects 2/3/4/5-worker thread-pool cap (prevents 2-wave trap)
+			if optimalCores >= 3 and readyCount >= 3 and isActive() then
+				local probeSlice = 0.036
+				st.benchSliceSec = probeSlice
+
+				local function probeWaveTime(kTest: number): number
+					for i = 1, kTest do st["bt_" .. tostring(i)] = 0 end
+					st.benchGen = 90 + kTest
+					st.benchActiveW = kTest
+					st.benchMode = 1
+					local t0 = os.clock()
+					RunService.Heartbeat:Wait()
+					RunService.Heartbeat:Wait()
+					RunService.Heartbeat:Wait()
+					local wall = os.clock() - t0
+					st.benchMode = 0
+					return wall / 3
 				end
-			elseif curPhase == 3 then
-				local safeN = math.clamp(math.floor((remSec * 0.94) / math.max(secPerYpStep, 1e-6)), 1, preemptStepCap)
-				local stepEnd = math.min(2047, core.ypStep + safeN - 1)
-				local tp0 = nowT
-				if kernelUnrolled then
-					core.ypWrapPow2, core.ypWrapMask, core.curS0, core.curS1, core.curS2, core.wByte = runPhase3SliceUnroll(
-						core.ypV, core.curS0, core.curS1, core.curS2,
-						core.ypStep, stepEnd, core.ypWrapPow2, core.ypWrapMask, core.wByte
-					)
-				else
-					core.ypWrapPow2, core.ypWrapMask, core.curS0, core.curS1, core.curS2, core.wByte = runPhase3SliceLoop(
-						core.ypV, core.curS0, core.curS1, core.curS2,
-						core.ypStep, stepEnd, core.ypWrapPow2, core.ypWrapMask, core.wByte
-					)
-				end
-				local tp1 = os.clock()
-				tStepPhase = tStepPhase + (tp1 - tp0)
-				nowT = tp1
-				local doneN = (stepEnd - core.ypStep + 1)
-				sliceSteps = sliceSteps + doneN
-				stepWorkDone = stepWorkDone + doneN
-				core.ypStep = stepEnd + 1
-				if core.ypStep >= 2048 then
-					buffer.copy(core.ypX, 0, core.ypV, 2048 * 1024, 1024)
-					core.ypStep = 0
-					core.ypPhase = 4
-				elseif stopOnNonceBoundary() then
-					break
-				end
-			elseif curPhase == 4 then
-				local safeN = math.clamp(math.floor((remSec * 0.94) / math.max(secPerYpStep, 1e-6)), 1, preemptStepCap)
-				local stepEnd = math.min(683, core.ypStep + safeN - 1)
-				local tp0 = nowT
-				if kernelUnrolled then
-					core.curS0, core.curS1, core.curS2, core.wByte = runPhase4SliceUnroll(
-						core.ypV, core.ypX, core.curS0, core.curS1, core.curS2, core.ypStep, stepEnd, core.wByte
-					)
-				else
-					core.curS0, core.curS1, core.curS2, core.wByte = runPhase4SliceLoop(
-						core.ypV, core.ypX, core.curS0, core.curS1, core.curS2, core.ypStep, stepEnd, core.wByte
-					)
-				end
-				local tp1 = os.clock()
-				tStepPhase = tStepPhase + (tp1 - tp0)
-				local doneN = (stepEnd - core.ypStep + 1)
-				sliceSteps = sliceSteps + doneN
-				stepWorkDone = stepWorkDone + doneN
-				core.ypStep = stepEnd + 1
-				if core.ypStep >= 684 then
-					local sj, sn, sr = finishNonce()
-					sliceCount = sliceCount + 1
-					if sj and sn and sr then
-						onShareFound(sj, sn, sr)
-					end
-					nowT = os.clock()
-				else
-					nowT = tp1
-					if stopOnNonceBoundary() then
+
+				local baseDt = probeWaveTime(2)
+				detectedConcurrency = optimalCores
+				for kTest = 3, optimalCores do
+					local testDt = probeWaveTime(kTest)
+					if testDt >= (baseDt * 1.48) and testDt >= (probeSlice * 1.75) then
+						detectedConcurrency = kTest - 1
+						optimalCores = kTest - 1
+						debugLog(string.format("Concurrency cap detected (%dC=%.1fms vs %dC=%.1fms) -> locked %dC", kTest - 1, baseDt * 1000, kTest, testDt * 1000, optimalCores))
 						break
 					end
 				end
 			end
 
-			if exhausted or nowT >= deadline then
-				break
-			end
+			local sel = sweepResults[optimalCores]
+			if sel then bestHps = math.max(sel.projectedHps, sel.totalHps) end
 		end
 
-		if stepWorkDone > 0 and tStepPhase > 0 then
-			secPerYpStep = (secPerYpStep * 0.7) + ((tStepPhase / stepWorkDone) * 0.3)
-		end
-		if salsaWorkDone > 0 and tSalsaPhase > 0 then
-			secPerYpSalsa = (secPerYpSalsa * 0.7) + ((tSalsaPhase / salsaWorkDone) * 0.3)
-		end
-
-		return nonce, sliceCount, sliceSteps, exhausted
-	end
-
-	return {
-		prepareJob = prepareJob,
-		runSlice = runSlice,
-		setKernelUnrolled = function(u: boolean)
-			kernelUnrolled = u
-		end,
-		setRecordDigest = function(rec: boolean)
-			core.keepDigestHex = rec
-		end,
-		setBatchCap = function(cap: number)
-			batchCap = math.clamp(cap, 128, 2048)
-		end,
-		getLastDigestHex = function(): string
-			return core.lastDigestHex
-		end,
-		getPhase = function(): number
-			return core.ypPhase
-		end,
-		resetPhase = function()
-			core.ypPhase = 0
-			core.ypStep = 0
-		end,
-	}
-end
-
-local function benchmarkSingleCore(
-	RunService: any,
-	benchBudgetSec: number,
-	isActiveFn: () -> boolean,
-	katBudgetSec: number?
-)
-	local buffers = allocateWorkerBuffers()
-	local ypV, ypS0, ypS1, ypS2 = buffers.ypV, buffers.ypS0, buffers.ypS1, buffers.ypS2
-	local ypX, ypX1 = buffers.ypX, buffers.ypX1
-
-	for i = 0, 31 do
-		buffer.writeu32(ypX1, i * 4, bit32.bxor(0x9e3779b9 + i * 0x85ebca6b, bit32.lshift(i + 1, 16)))
-	end
-	for i = 0, 255 do
-		buffer.writeu32(ypX, i * 4, bit32.bxor(0x517cc1b7 + i * 0x27d4eb2f, bit32.lshift(i + 7, 13)))
-	end
-	for i = 0, 8191 do
-		buffer.writeu32(ypS0, i * 4, bit32.bxor(0x9e3779b9 + i * 0x85ebca6b, 1))
-		buffer.writeu32(ypS1, i * 4, bit32.bxor(0xc2b2ae35 + i * 0x27d4eb2f, 2))
-		buffer.writeu32(ypS2, i * 4, bit32.bxor(0x165667b1 + i * 0x9e3779b9, 3))
-	end
-
-	-- Probe SHA-256 + Salsa20/2 + 2.19 MiB page fault + 4-step guard
-	local probeH = table.create(8, 0)
-	for i = 1, 8 do probeH[i] = IV_SHA256[i] end
-	local probeW = buffer.create(256 + 64)
-	for i = 0, 15 do buffer.writeu32(probeW, i * 4, 0x12345670 + i) end
-	local tSha0 = os.clock()
-	for _ = 1, 32 do sha256CompressWordsBuf(probeH, probeW) end
-	local secPerShaBlock = math.max(os.clock() - tSha0, 1e-6) / 32
-
-	local tSalsa0 = os.clock()
-	local _, _ = runPhase2Slice(ypS0, ypS1, ypS2, ypX1, 0, 63, 1, 0)
-	local secPerSalsa = math.max(os.clock() - tSalsa0, 1e-6) / 64
-
-	local pS0, pS1, pS2, pWByte = ypS0, ypS1, ypS2, 0
-	for _ = 1, 7 do
-		pS0, pS1, pS2, pWByte = ypBlockmixPwxform10_r1(ypX, 0, pS0, pS1, pS2, pWByte)
-	end
-	for slot = 0, 2048 do
-		buffer.copy(ypV, slot * 1024, ypX, 0, 1024)
-	end
-
-	local pow2, mask = 1, 0
-	local tGuard0 = os.clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceLoop(ypV, pS0, pS1, pS2, 0, 3, pow2, mask, pWByte)
-	local estP3 = math.max(os.clock() - tGuard0, 1e-6) / 4
-
-	-- Warm-up + Mirrored A/B probe (A, B, B, A) removes cold-JIT / cache bias
-	local stepsAB = math.clamp(math.floor(0.0040 / math.max(estP3, 1e-6)), 12, 160)
-	if isActiveFn() then RunService.Heartbeat:Wait() end
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceLoop(ypV, pS0, pS1, pS2, 4, 11, pow2, mask, pWByte)
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceUnroll(ypV, pS0, pS1, pS2, 12, 19, pow2, mask, pWByte)
-
-	if isActiveFn() then RunService.Heartbeat:Wait() end
-	local s0 = 20
-	local tA1 = os.clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceLoop(ypV, pS0, pS1, pS2, s0, s0 + stepsAB - 1, pow2, mask, pWByte)
-	local dtA1 = os.clock() - tA1
-	s0 = s0 + stepsAB
-
-	local tB1 = os.clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceUnroll(ypV, pS0, pS1, pS2, s0, s0 + stepsAB - 1, pow2, mask, pWByte)
-	local dtB1 = os.clock() - tB1
-	s0 = s0 + stepsAB
-
-	if isActiveFn() then RunService.Heartbeat:Wait() end
-	local tB2 = os.clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceUnroll(ypV, pS0, pS1, pS2, s0, s0 + stepsAB - 1, pow2, mask, pWByte)
-	local dtB2 = os.clock() - tB2
-	s0 = s0 + stepsAB
-
-	local tA2 = os.clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceLoop(ypV, pS0, pS1, pS2, s0, s0 + stepsAB - 1, pow2, mask, pWByte)
-	local dtA2 = os.clock() - tA2
-
-	local secPerPhase3Loop = math.max(dtA1 + dtA2, 1e-6) / (stepsAB * 2)
-	local secPerPhase3Unroll = math.max(dtB1 + dtB2, 1e-6) / (stepsAB * 2)
-	local selectedKernel = (secPerPhase3Unroll < secPerPhase3Loop * 0.985) and "unrolled" or "looped"
-	local secPerPhase3 = (selectedKernel == "unrolled") and secPerPhase3Unroll or secPerPhase3Loop
-
-	-- Phase 4 probe
-	if isActiveFn() then RunService.Heartbeat:Wait() end
-	local steps4 = math.clamp(math.floor(0.0045 / math.max(secPerPhase3 * 1.2, 1e-6)), 12, 128)
-	local tP4_0 = os.clock()
-	if selectedKernel == "unrolled" then
-		pS0, pS1, pS2, pWByte = runPhase4SliceUnroll(ypV, ypX, pS0, pS1, pS2, 0, steps4 - 1, pWByte)
-	else
-		pS0, pS1, pS2, pWByte = runPhase4SliceLoop(ypV, ypX, pS0, pS1, pS2, 0, steps4 - 1, pWByte)
-	end
-	local secPerPhase4 = math.max(os.clock() - tP4_0, 1e-6) / steps4
-
-	local secPerStep = secPerPhase3 * (2048 / 2732) + secPerPhase4 * (684 / 2732)
-	local estHashTimeSec = (15 * secPerShaBlock) + (768 * secPerSalsa) + (2732 * secPerStep)
-	local singleCoreHps = 1.0 / math.max(estHashTimeSec, 1e-6)
-	local exactStepWeight = DEFAULT_YP_TIDE_WEIGHT
-	local nativeLikely = (secPerStep < 0.00018)
-	local maxBatchSteps = (secPerStep <= 0.000035) and 2048 or ((secPerStep <= 0.000080) and 1024 or ((secPerStep <= 0.000160) and 512 or 256))
-
-	-- Deterministic Full KAT Self-Test (always executed pre-HTTP to validate kernel integrity)
-	local katSliceSec = math.max(katBudgetSec or 0.045, benchBudgetSec or 0.015)
-	local katPassed = false
-	if isActiveFn() then
-		local katEngine = createEngine(
-			function() end, buffers, secPerStep, secPerSalsa,
-			(selectedKernel == "unrolled"), maxBatchSteps, true
-		)
-		katEngine.prepareJob("KAT", KAT_HEADER_HEX, "00000000")
-		local katNonce = 0x4f4e4d4c
-		local katCpu = 0
-		for _ = 1, 400 do
-			if not isActiveFn() then break end
-			local t0 = os.clock()
-			local nextN, doneCount = katEngine.runSlice(katSliceSec, katNonce, 0x4f4e4d4c, 1, function() return false end, isActiveFn)
-			katCpu = katCpu + (os.clock() - t0)
-			katNonce = nextN
-			if doneCount > 0 then break end
-			RunService.Heartbeat:Wait()
-		end
-		if katEngine.getLastDigestHex() == KAT_EXPECTED_HEX then
-			katPassed = true
-			if katCpu > 0.001 then
-				singleCoreHps = 1.0 / katCpu
-				secPerStep = katCpu / exactStepWeight
-			end
-		elseif selectedKernel == "unrolled" then
-			selectedKernel = "looped"
-			secPerPhase3 = secPerPhase3Loop
-			katEngine.setKernelUnrolled(false)
-			katEngine.prepareJob("KAT2", KAT_HEADER_HEX, "00000000")
-			katNonce = 0x4f4e4d4c
-			local katCpu2 = 0
-			for _ = 1, 400 do
-				if not isActiveFn() then break end
-				local t0 = os.clock()
-				local nextN, doneCount = katEngine.runSlice(katSliceSec, katNonce, 0x4f4e4d4c, 1, function() return false end, isActiveFn)
-				katCpu2 = katCpu2 + (os.clock() - t0)
-				katNonce = nextN
-				if doneCount > 0 then break end
-				RunService.Heartbeat:Wait()
-			end
-			if katEngine.getLastDigestHex() == KAT_EXPECTED_HEX then
-				katPassed = true
-				if katCpu2 > 0.001 then
-					singleCoreHps = 1.0 / katCpu2
-					secPerStep = katCpu2 / exactStepWeight
+		-- Deallocate surplus actors immediately so RAM & L3 cache only hold optimalCores * 2.19 MiB
+		if optimalCores < #readySlots then
+			for idx = optimalCores + 1, #readySlots do
+				local sk = readySlots[idx]
+				if sk then
+					st[sk] = -1
+					if connByKey[sk] then
+						pcall(function() connByKey[sk]:Disconnect() end)
+					end
 				end
 			end
 		end
 	end
 
+	st.activeWorkers = optimalCores
+	SharedTable.increment(st, "ctrlEpoch", 1)
+
+	return true, st, readySlots, conns, optimalCores, bestHps, sweepResults, detectedConcurrency
+end
+
+local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: any)
+	local benchStartWall = os.clock()
+	local prevProfile = loadSavedPerfProfile()
+	local kernelSig = sha256Hex(kernelSource):sub(1, 16)
+
+	-- 1) Sample baseline frame timing
+	local dts: { number } = {}
+	local sampleDone = false
+	local sampleCo = coroutine.running()
+	local sampleConn: RBXScriptConnection? = nil
+	local startSampleAt = os.clock()
+
+	sampleConn = RunService.RenderStepped:Connect(function(dt: number)
+		if isActive() then table.insert(dts, math.clamp(dt, 0.001, 1.0)) end
+		if (not isActive()) or #dts >= 8 or ((os.clock() - startSampleAt) >= 0.28 and #dts >= 3) then
+			if sampleConn then sampleConn:Disconnect(); sampleConn = nil end
+			if not sampleDone then
+				sampleDone = true
+				if coroutine.status(sampleCo) == "suspended" then task.spawn(sampleCo) end
+			end
+		end
+	end)
+
+	local timeoutThread = task.delay(0.32, function()
+		if sampleConn then sampleConn:Disconnect(); sampleConn = nil end
+		if not sampleDone then
+			sampleDone = true
+			if coroutine.status(sampleCo) == "suspended" then task.spawn(sampleCo) end
+		end
+	end)
+	if not sampleDone then coroutine.yield() end
+	pcall(task.cancel, timeoutThread)
+
+	local medianDt, p95Dt, maxDt = 0.01667, 0.01667, 0.01667
+	if #dts > 0 then
+		table.sort(dts)
+		medianDt = dts[math.max(1, math.floor((#dts + 1) / 2))]
+		p95Dt = dts[math.max(1, math.min(#dts, math.ceil(#dts * 0.90)))]
+		maxDt = dts[#dts]
+	end
+	local baselineFps = 1.0 / math.clamp(medianDt, 0.001, 1.0)
+	local jitter = maxDt / math.max(medianDt, 0.001)
+	local engineFrameSec = math.clamp(medianDt * 0.22, 0.0015, 0.0140)
+	if medianDt > 0.020 then
+		engineFrameSec = math.clamp(medianDt * 0.42, 0.0035, 0.0180)
+	end
+
+	baselineFpsGlobal = baselineFps
+	engineFrameSecGlobal = engineFrameSec
+	currentFps = baselineFps
+	emaDt = medianDt
+	effectiveTargetFps = computeEffectiveTargetFps(baselineFps)
+	CONFIG.TargetDeadbandLowFps = math.max(CONFIG.ResumeAtFps + 1, effectiveTargetFps - 0.8)
+	CONFIG.BoostAboveFps = effectiveTargetFps
+	calibratedMaxSliceSec = computeCalibratedCeiling(baselineFps, engineFrameSec, effectiveTargetFps)
+
+	local actors = collectCandidateActors()
+	local availableActors = #actors
+
+	-- Check if a valid pre-HTTP benchmark profile already exists on client JSON (zero job assigned yet)
+	local cacheValid = (not CONFIG.ForceRebenchmark)
+		and prevProfile ~= nil
+		and prevProfile.schemaVersion == 4
+		and prevProfile.deviceId == deviceId
+		and type(prevProfile.vmProfile) == "table"
+		and prevProfile.vmProfile.kernelSig == kernelSig
+		and prevProfile.vmProfile.katPassed == true
+		and type(prevProfile.singleCore) == "table"
+		and (tonumber(prevProfile.singleCore.hps) or 0) > 0
+		and type(prevProfile.selected) == "table"
+		and (tonumber(prevProfile.selected.optimalCores) or 0) >= CONFIG.MinCores
+
+	local kRes: any
+	local recCores = 1
+	local peakHps = 0
+	local coreSweep: { any } = {}
+	local detectedConcurrency = 1
+	local hasActors = false
+	local st: any = nil
+	local readySlots: { string } = {}
+	local actorConns: { RBXScriptConnection } = {}
+
+	if cacheValid and prevProfile then
+		local sc = prevProfile.singleCore
+		local sel = prevProfile.selected
+		local vp = prevProfile.vmProfile
+		local savedCores = math.clamp(math.floor(tonumber(sel.optimalCores) or 1), CONFIG.MinCores, CONFIG.MaxCores)
+		local savedHps = tonumber(sc.hps) or 1.0
+		local stepW = tonumber(sc.exactStepWeight) or kernelMod.DEFAULT_YP_TIDE_WEIGHT
+		kRes = {
+			secPerShaBlock = (tonumber(sc.secPerShaUs) or 20) / 1e6,
+			secPerSalsa = (tonumber(sc.secPerSalsaUs) or 8) / 1e6,
+			secPerPhase3 = (tonumber(sc.secPerPhase3Us) or 150) / 1e6,
+			secPerPhase4 = (tonumber(sc.secPerPhase4Us) or 150) / 1e6,
+			secPerStep = (tonumber(sc.secPerStepUs) or 150) / 1e6,
+			exactStepWeight = stepW,
+			singleCoreHps = savedHps,
+			selectedKernel = tostring(vp.selectedKernel or "looped"),
+			katPassed = true,
+			nativeLikely = (vp.nativeLikely == true),
+			maxBatchSteps = math.clamp(tonumber(sel.maxBatchSteps) or 1024, 128, 2048),
+			buffers = nil,
+		}
+
+		hasActors, st, readySlots, actorConns, recCores, peakHps, coreSweep, detectedConcurrency = bootAndSweepActors(
+			kernelSource,
+			actors,
+			kRes.secPerStep,
+			kRes.secPerSalsa,
+			kRes.selectedKernel,
+			kRes.exactStepWeight,
+			kRes.singleCoreHps,
+			kRes.maxBatchSteps,
+			savedCores,
+			true
+		)
+		if not hasActors then
+			recCores = 1
+			peakHps = savedHps
+		else
+			peakHps = math.max(tonumber(sel.measuredPeakHps) or peakHps, savedHps)
+			coreSweep = (type(prevProfile.coreSweep) == "table") and prevProfile.coreSweep or {}
+			detectedConcurrency = tonumber(vp.detectedConcurrency) or recCores
+		end
+		debugLog(string.format("Loaded saved JSON benchmark profile: %dC kernel=%s 1C=%.2fH/s peak=%.2fH/s", recCores, kRes.selectedKernel, savedHps, peakHps))
+	else
+		-- 2) Run Module 1 Single-Core Kernel A/B + KAT Benchmark
+		local benchFn = kernelMod.benchmarkSingleCore or kernelMod.benchmarkKernels
+		kRes = benchFn(RunService, CONFIG.BenchPerFrameBudgetSec, isActive, CONFIG.BenchKatBudgetSec)
+
+		-- 3) Run Multi-Core Big-Core Sweep (2 -> 3 -> 4..6) + VSync-Immune Concurrency Probe
+		hasActors, st, readySlots, actorConns, recCores, peakHps, coreSweep, detectedConcurrency = bootAndSweepActors(
+			kernelSource,
+			actors,
+			kRes.secPerStep,
+			kRes.secPerSalsa,
+			kRes.selectedKernel,
+			kRes.exactStepWeight,
+			kRes.singleCoreHps,
+			kRes.maxBatchSteps,
+			nil,
+			false
+		)
+	end
+
+	-- 4) Use benchmark data to configure buffers, CPU slices, and RAM parameters prioritizing hash rate
+	fullCoreSliceSec = math.clamp(1.0 / math.max(kRes.singleCoreHps, 0.5), CONFIG.FullCoreMinSliceSec, CONFIG.FullCoreMaxSliceSec)
+
+	local learnedSoftMs = (prevProfile and type(prevProfile.runtimeFeedback) == "table")
+		and tonumber(prevProfile.runtimeFeedback.learnedSoftCeilingMs) or nil
+
+	local startSlice = math.clamp(calibratedMaxSliceSec * 0.58, CONFIG.MinSliceSec * 2.0, calibratedMaxSliceSec)
+	if learnedSoftMs and learnedSoftMs >= 1.2 then
+		startSlice = math.clamp((learnedSoftMs / 1000) * 0.88, CONFIG.MinSliceSec, calibratedMaxSliceSec)
+	elseif baselineFps >= 52 and jitter < 2.2 then
+		startSlice = math.clamp(calibratedMaxSliceSec * 0.65, CONFIG.MinSliceSec * 2.5, calibratedMaxSliceSec)
+	elseif baselineFps < 20 then
+		startSlice = CONFIG.LowFpsSliceSec
+	end
+	adaptiveSliceSec = startSlice
+	fastWarmupUntil = os.clock() + 12.0
+
+	local nonceChunkSize = math.clamp(math.round(math.max(16, peakHps * 2.5)), 16, 512)
+	if hasActors and st then
+		st.chunkSize = nonceChunkSize
+		st.maxBatchSteps = kRes.maxBatchSteps
+		SharedTable.increment(st, "jobEpoch", 1)
+		SharedTable.increment(st, "ctrlEpoch", 1)
+		kRes.buffers = nil -- Free main-thread 2.19 MiB buffer immediately when Actors own workers
+	end
+
+	local prevFeedback = (prevProfile and type(prevProfile.runtimeFeedback) == "table") and prevProfile.runtimeFeedback or {}
+	local prevPeakSustained = tonumber(prevFeedback.peakSustainedHps) or 0
+	local benchDurationMs = math.floor((os.clock() - benchStartWall) * 10000 + 0.5) / 10
+	local allocatedRamMb = math.floor((hasActors and recCores or 1) * 2.19 * 100 + 0.5) / 100
+
+	local profileJson = {
+		schemaVersion = 4,
+		deviceId = deviceId,
+		deviceType = deviceType,
+		updatedAt = os.time(),
+		benchDurationMs = benchDurationMs,
+		baseline = {
+			baselineFps = math.floor(baselineFps * 10 + 0.5) / 10,
+			medianDtMs = math.floor(medianDt * 10000 + 0.5) / 10,
+			p95DtMs = math.floor(p95Dt * 10000 + 0.5) / 10,
+			jitter = math.floor(jitter * 100 + 0.5) / 100,
+			engineFrameMs = math.floor(engineFrameSec * 10000 + 0.5) / 10,
+			effectiveTargetFps = effectiveTargetFps,
+		},
+		vmProfile = {
+			kernelSig = kernelSig,
+			nativeLikely = kRes.nativeLikely,
+			selectedKernel = kRes.selectedKernel,
+			katPassed = kRes.katPassed,
+			availableActors = availableActors,
+			usableActors = #readySlots,
+			detectedConcurrency = detectedConcurrency,
+		},
+		singleCore = {
+			secPerShaUs = math.floor(kRes.secPerShaBlock * 1e7 + 0.5) / 10,
+			secPerSalsaUs = math.floor(kRes.secPerSalsa * 1e7 + 0.5) / 10,
+			secPerPhase3Us = math.floor(kRes.secPerPhase3 * 1e7 + 0.5) / 10,
+			secPerPhase4Us = math.floor(kRes.secPerPhase4 * 1e7 + 0.5) / 10,
+			secPerStepUs = math.floor(kRes.secPerStep * 1e7 + 0.5) / 10,
+			exactStepWeight = math.floor(kRes.exactStepWeight * 10 + 0.5) / 10,
+			hps = math.floor(kRes.singleCoreHps * 1000 + 0.5) / 1000,
+		},
+		coreSweep = coreSweep,
+		selected = {
+			takeoverMode = CONFIG.TakeoverMode,
+			optimalCores = hasActors and recCores or 1,
+			allocatedRamMb = allocatedRamMb,
+			bufferTailGuardBytes = 64,
+			measuredPeakHps = math.floor(peakHps * 1000 + 0.5) / 1000,
+			fullCoreSliceMs = math.floor(fullCoreSliceSec * 10000 + 0.5) / 10,
+			nonceChunkSize = nonceChunkSize,
+			maxBatchSteps = kRes.maxBatchSteps,
+		},
+		runtimeFeedback = {
+			lastSustainedHps = tonumber(prevFeedback.lastSustainedHps) or 0,
+			peakSustainedHps = math.max(prevPeakSustained, math.floor(peakHps * 1000 + 0.5) / 1000),
+			learnedSoftCeilingMs = learnedSoftMs or 0,
+			thermalDownscaleCount = tonumber(prevFeedback.thermalDownscaleCount) or 0,
+		},
+	}
+
+	activePerfProfile = profileJson
+	savePerfProfileJson(profileJson)
+
+	debugLog(string.format(
+		"Bench (%s): mode=%s kernel=%s kat=%s 1C=%.2fH/s best=%dC(ram=%.2fMB,conc=%d,%.2fH/s) slice=%.0fms",
+		deviceType, CONFIG.TakeoverMode, kRes.selectedKernel, tostring(kRes.katPassed),
+		kRes.singleCoreHps, hasActors and recCores or 1, allocatedRamMb, detectedConcurrency, peakHps,
+		fullCoreSliceSec * 1000
+	))
+
 	return {
-		secPerShaBlock = secPerShaBlock,
-		secPerSalsa = secPerSalsa,
-		secPerPhase3 = secPerPhase3,
-		secPerPhase4 = secPerPhase4,
-		secPerStep = secPerStep,
-		exactStepWeight = exactStepWeight,
-		singleCoreHps = singleCoreHps,
-		selectedKernel = selectedKernel,
-		katPassed = katPassed,
-		nativeLikely = nativeLikely,
-		maxBatchSteps = maxBatchSteps,
-		buffers = buffers,
+		kernelRes = kRes,
+		recommendedCores = hasActors and recCores or 1,
+		nonceChunkSize = nonceChunkSize,
+		sharedSt = st,
+		readySlots = readySlots,
+		actorConns = actorConns,
 	}
 end
 
-return {
-	DEFAULT_YP_TIDE_WEIGHT = DEFAULT_YP_TIDE_WEIGHT,
-	WORK_UNIT_SCALE = WORK_UNIT_SCALE,
-	KAT_HEADER_HEX = KAT_HEADER_HEX,
-	KAT_EXPECTED_HEX = KAT_EXPECTED_HEX,
-	createEngine = createEngine,
-	benchmarkSingleCore = benchmarkSingleCore,
-}
--- === END OF YespowerTide.luau PART 2/2 ===
+-- ============================================================================
+-- 1. Network Sync Loop (Strictly WAITS Until Benchmark + JSON Save Finish)
+-- ============================================================================
+task.spawn(function()
+	waitForBenchmarkGate()
+	if not isActive() then return end
+	if type(REQ_FUNC) ~= "function" then
+		reportStartupOnce(false)
+		return
+	end
+
+	local jobQuery = "/job?id=" .. HttpService:UrlEncode(deviceId) .. "&type=" .. HttpService:UrlEncode(deviceType)
+	local quickRetryDone = false
+
+	while isActive() do
+		if not bridgeOnline then
+			local _, cfgChanged = fetchRemoteConfig(lastConfigFetchAt < 0)
+			if cfgChanged then
+				clockOffset = 0; lastClockSyncAt = 0; pendingShares = {}
+			end
+
+			local clockOk = (lastClockSyncAt > 0 and not cfgChanged) or syncBridgeClock()
+			local ok, data = false, nil
+			if clockOk then
+				ok, data = httpCall("GET", jobQuery, nil)
+				if not ok and lastClockSyncAt > 0 and syncBridgeClock() then
+					ok, data = httpCall("GET", jobQuery, nil)
+				end
+			end
+
+			if ok and data then
+				quickRetryDone = false
+				reportStartupOnce(true)
+				bridgeOnline = true
+				poolOnline = (data.poolOnline == true)
+				globalPaused = (data.globalPaused == true)
+
+				local respPoolId = tostring(data.poolId or "")
+				if respPoolId ~= "" and currentPoolId ~= "" and respPoolId ~= currentPoolId then pendingShares = {} end
+				if respPoolId ~= "" then currentPoolId = respPoolId end
+
+				if poolOnline and not globalPaused and type(data.job) == "table" and tostring(data.job.algo or ""):lower() == "yespowertide" then
+					currentJob = data.job
+					currentJobVersion = tonumber(data.job.version) or tonumber(data.jobVersion) or 0
+					needLease = false; exhaustedLeaseId = -1; exhaustedSlotFlags = {}; exhaustedSlotCount = 0
+				else
+					currentJob = nil; currentJobVersion = 0; needLease = false
+				end
+				wakeMining()
+			else
+				reportStartupOnce(false)
+				bridgeOnline = false; poolOnline = false; currentJob = nil; currentJobVersion = 0; needLease = false; liveRateHps = 0
+				wakeMining()
+
+				if not quickRetryDone then
+					quickRetryDone = true
+				else
+					local waitGh = math.clamp(CONFIG.RetryDelaySec - (os.clock() - lastConfigFetchAt), 0.5, CONFIG.RetryDelaySec)
+					waitEventWithTimeout(netWakeEvent, waitGh)
+				end
+			end
+		else
+			if (os.clock() - lastClockSyncAt) > CONFIG.ClockResyncSec then
+				syncBridgeClock()
+			end
+
+			local _, _, budgetPct, stateTag = getPlayableSchedule(currentFps)
+			if globalPaused then
+				stateTag = "G_PAUSE"; budgetPct = 0
+			elseif not poolOnline or not currentJob then
+				if stateTag ~= "FPS_PAUSED" then stateTag = "WAIT_JOB"; budgetPct = 0 end
+			end
+
+			local hDelta = pendingHashes
+			local hitDelta = pendingHits
+			pendingHashes = 0; pendingHits = 0
+
+			local shareToSend = (#pendingShares > 0) and table.remove(pendingShares, 1) or nil
+			local jobLeaseId = currentJob and (currentJob.leaseId or 0) or -1
+			local allExhausted = (jobLeaseId == exhaustedLeaseId) and (exhaustedSlotCount >= activeWorkerCores)
+
+			local bodyPayload: { [string]: any } = {
+				deviceId = deviceId,
+				type = deviceType,
+				fps = math.floor(currentFps * 10) / 10,
+				budgetPct = budgetPct,
+				state = stateTag,
+				rateHps = math.floor(liveRateHps * 1000 + 0.5) / 1000,
+				hashesDelta = hDelta,
+				hitsDelta = hitDelta,
+				jobVersion = currentJobVersion,
+				hasJob = (currentJob ~= nil) and (not allExhausted),
+				needLease = needLease,
+			}
+			if shareToSend ~= nil then bodyPayload.share = shareToSend end
+
+			local ok, data = httpCall("POST", "/submit", bodyPayload)
+			if not ok or not data then
+				pendingHashes = pendingHashes + hDelta
+				pendingHits = pendingHits + hitDelta
+				if shareToSend ~= nil and #pendingShares < 16 then table.insert(pendingShares, 1, shareToSend) end
+				bridgeOnline = false; poolOnline = false; currentJob = nil; currentJobVersion = 0; liveRateHps = 0; quickRetryDone = false
+				wakeMining()
+			else
+				poolOnline = (data.poolOnline == true)
+				globalPaused = (data.globalPaused == true)
+				local respPoolId = tostring(data.poolId or "")
+				if respPoolId ~= "" and currentPoolId ~= "" and respPoolId ~= currentPoolId then
+					currentJob = nil; currentJobVersion = 0; exhaustedLeaseId = -1; exhaustedSlotFlags = {}; exhaustedSlotCount = 0; pendingShares = {}
+				end
+				if respPoolId ~= "" then currentPoolId = respPoolId end
+
+				if globalPaused or not poolOnline then
+					currentJob = nil; currentJobVersion = 0; needLease = false
+				elseif type(data.job) == "table" then
+					if tostring(data.job.algo or ""):lower() == "yespowertide" then
+						local incomingLid = tonumber(data.job.leaseId) or 0
+						local incomingVer = tonumber(data.job.version) or tonumber(data.jobVersion) or currentJobVersion
+						local incomingBlob = tostring(data.job.blob or "")
+						local prevLid = currentJob and (currentJob.leaseId or 0) or -1
+						local prevBlob = currentJob and tostring(currentJob.blob or "") or ""
+						if incomingLid ~= prevLid or incomingVer ~= currentJobVersion or incomingBlob ~= prevBlob then
+							currentJob = data.job
+							currentJobVersion = incomingVer
+							needLease = false; exhaustedLeaseId = -1; exhaustedSlotFlags = {}; exhaustedSlotCount = 0
+						end
+					else
+						currentJob = nil; currentJobVersion = 0; needLease = false
+					end
+				end
+
+				wakeMining()
+
+				if (#pendingShares > 0 or needLease) and poolOnline and not globalPaused then
+					-- Zero-wait drain for shares and lease prefetch
+				elseif not currentJob and poolOnline and not globalPaused then
+					waitEventWithTimeout(netWakeEvent, math.min(1.0, CONFIG.HeartbeatSec))
+				else
+					waitEventWithTimeout(netWakeEvent, CONFIG.HeartbeatSec)
+				end
+			end
+		end
+	end
+end)
+
+-- ============================================================================
+-- 2. Main Calibration & Mining Orchestrator
+-- ============================================================================
+task.spawn(function()
+	applyDeltaHardwareTuning()
+
+	local kernelSource, kernelMod = loadKernelModuleSource()
+	if not isActive() or not kernelSource or not kernelMod then
+		releaseBenchmarkGate()
+		reportStartupOnce(false)
+		return
+	end
+
+	-- Strict rule: Benchmark BEFORE HTTP GET /job (only when no job assigned yet)
+	local profile = measureAndCalibrateBeforeHttp(kernelSource, kernelMod)
+	if not isActive() then
+		releaseBenchmarkGate()
+		return
+	end
+
+	local kRes = profile.kernelRes
+	local stepWeight = (kRes.exactStepWeight > 0) and kRes.exactStepWeight or kernelMod.DEFAULT_YP_TIDE_WEIGHT
+	local st = profile.sharedSt
+	local hasActors = (st ~= nil and #profile.readySlots > 0)
+
+	if hasActors and st then
+		bootedWorkerCores = profile.recommendedCores
+		activeWorkerCores = profile.recommendedCores
+		sharedState = st
+		parallelMode = true
+		if getgenv then
+			local conns = profile.actorConns
+			getgenv().SILENT_BRIDGE_STOP_ACTORS = function()
+				pcall(function() st.active = 0; st.runId = -1 end)
+				for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+			end
+		end
+	else
+		bootedWorkerCores = 1; activeWorkerCores = 1; parallelMode = false
+	end
+
+	releaseBenchmarkGate()
+
+	local lastProfilePersistAt = os.clock()
+	local function maybePersistRuntimeFeedback(now: number)
+		if activePerfProfile and (now - lastProfilePersistAt) >= 45.0 then
+			lastProfilePersistAt = now
+			local rf = activePerfProfile.runtimeFeedback
+			if type(rf) == "table" then
+				local roundedLive = math.floor(liveRateHps * 1000 + 0.5) / 1000
+				rf.lastSustainedHps = roundedLive
+				rf.peakSustainedHps = math.max(tonumber(rf.peakSustainedHps) or 0, roundedLive)
+				rf.learnedSoftCeilingMs = math.floor((softCeilingSlice or adaptiveSliceSec) * 10000 + 0.5) / 10
+				rf.thermalDownscaleCount = thermalDownscaleCount
+				activePerfProfile.updatedAt = os.time()
+				savePerfProfileJson(activePerfProfile)
+			end
+		end
+	end
+
+	if hasActors and st then
+		local lastPollAt = os.clock()
+		local lastSlotH = table.create(6, 0)
+		local lastSlotS = table.create(6, 0)
+		local lastHits = 0
+		local pushedJobVer = -1
+		local pushedLeaseId = -1
+		local pushedBlob = ""
+		local lastPushedActive = -1
+		local lastPushedWorkers = -1
+		local lastPushedSlice = -1
+		local lastPushedSkip = -1
+
+		while isActive() do
+			local sliceBudgetSec, frameSkip = getPlayableSchedule(currentFps)
+			local jobLeaseId = currentJob and (currentJob.leaseId or 0) or -1
+			local allExhausted = (jobLeaseId == exhaustedLeaseId) and (exhaustedSlotCount >= activeWorkerCores)
+			local canRun = bridgeOnline and poolOnline and (not globalPaused) and (sliceBudgetSec > 0) and (currentJob ~= nil) and (not allExhausted)
+
+			local ctrlChanged = false
+			local jobChanged = false
+			if canRun and currentJob then
+				isMiningActive = true
+				local jobBlob = tostring(currentJob.blob or "")
+				if currentJob.version ~= pushedJobVer or jobLeaseId ~= pushedLeaseId or jobBlob ~= pushedBlob then
+					local nStart = tonumber(currentJob.nonceStart) or 0
+					local nEnd = tonumber(currentJob.nonceEnd) or (nStart + 5000000)
+					st.jobVer = tonumber(currentJob.version) or 0
+					st.leaseId = jobLeaseId
+					st.cleanJobs = (currentJob.cleanJobs ~= false) and 1 or 0
+					st.nextNonce = nStart
+					st.nonceEnd = nEnd
+					st.chunkSize = profile.nonceChunkSize
+					st.jobId = tostring(currentJob.jobId or "")
+					st.blob = jobBlob
+					st.target = tostring(currentJob.target or "")
+					pushedJobVer = currentJob.version; pushedLeaseId = jobLeaseId; pushedBlob = jobBlob
+					jobChanged = true
+				end
+				if lastPushedActive ~= 1 or lastPushedWorkers ~= activeWorkerCores or lastPushedSlice ~= sliceBudgetSec or lastPushedSkip ~= frameSkip then
+					st.activeWorkers = activeWorkerCores; st.active = 1; st.sliceBudgetSec = sliceBudgetSec; st.frameSkip = frameSkip
+					lastPushedActive = 1; lastPushedWorkers = activeWorkerCores; lastPushedSlice = sliceBudgetSec; lastPushedSkip = frameSkip
+					ctrlChanged = true
+				end
+			else
+				isMiningActive = false
+				if lastPushedActive ~= 0 or lastPushedSlice ~= 0 then
+					st.active = 0; st.sliceBudgetSec = 0; lastPushedActive = 0; lastPushedSlice = 0
+					ctrlChanged = true
+				end
+				if isPausedByFps or not bridgeOnline or not poolOnline or globalPaused then liveRateHps = 0 end
+			end
+
+			if jobChanged then SharedTable.increment(st, "jobEpoch", 1) end
+			if ctrlChanged then SharedTable.increment(st, "ctrlEpoch", 1) end
+
+			local now = os.clock()
+			local dtPoll = now - lastPollAt
+			if dtPoll >= 0.24 then
+				local dHashes, dSteps = 0, 0
+				for k = 1, bootedWorkerCores do
+					local ks = tostring(k)
+					local ch = tonumber(st["h_" .. ks]) or 0
+					local cs10 = tonumber(st["s_" .. ks]) or 0
+					if ch > lastSlotH[k] then dHashes = dHashes + (ch - lastSlotH[k]); lastSlotH[k] = ch end
+					if cs10 > lastSlotS[k] then dSteps = dSteps + ((cs10 - lastSlotS[k]) / 10); lastSlotS[k] = cs10 end
+				end
+				local curHits = tonumber(st.hits) or 0
+				local dHits = math.max(0, curHits - lastHits)
+				lastHits = curHits; lastPollAt = now
+
+				pendingHashes = pendingHashes + dHashes
+				pendingHits = pendingHits + dHits
+				if dSteps > 0 then
+					local instRate = (dSteps / stepWeight) / dtPoll
+					liveRateHps = (liveRateHps <= 0) and instRate or ((liveRateHps * 0.78) + (instRate * 0.22))
+				end
+				maybePersistRuntimeFeedback(now)
+			end
+
+			waitEventWithTimeout(mineWakeEvent, 0.25)
+		end
+
+		st.active = 0; st.runId = -1
+		SharedTable.increment(st, "ctrlEpoch", 1)
+		return
+	end
+
+	-- Single-Core Native Engine Fallback (Full 1-Core Takeover)
+	local engine = kernelMod.createEngine(
+		function(jobId: string, nonceHex: string, resultHex: string)
+			pendingHits = pendingHits + 1
+			if jobId ~= "" and #pendingShares < 16 then
+				table.insert(pendingShares, { jobId = jobId, nonce = nonceHex, result = resultHex })
+				wakeNetwork()
+			end
+		end,
+		kRes.buffers,
+		kRes.secPerStep,
+		kRes.secPerSalsa,
+		(kRes.selectedKernel == "unrolled"),
+		kRes.maxBatchSteps,
+		false
+	)
+
+	local activeJobVer, activeLeaseId, activeBlob = -1, -1, ""
+	local nonce, nonceEnd = 0, 0
+	local lastCycleEndAt = os.clock()
+
+	local function checkStopOnBoundary(): boolean
+		if not currentJob or needLease then return true end
+		local lid = currentJob.leaseId or 0
+		return (currentJob.version ~= activeJobVer) or (lid ~= activeLeaseId) or (tostring(currentJob.blob or "") ~= activeBlob)
+	end
+
+	while isActive() do
+		local sliceBudgetSec, frameSkip = getPlayableSchedule(currentFps)
+		local jobLeaseId = currentJob and (currentJob.leaseId or 0) or -1
+		if not bridgeOnline or not poolOnline or globalPaused or sliceBudgetSec <= 0 or not currentJob or needLease or jobLeaseId == exhaustedLeaseId then
+			if not bridgeOnline or not poolOnline or not currentJob then engine.resetPhase() end
+			isMiningActive = false
+			if isPausedByFps or not bridgeOnline or not poolOnline or globalPaused then liveRateHps = 0 end
+			lastCycleEndAt = os.clock()
+			waitEventWithTimeout(mineWakeEvent, 0.25)
+		else
+			isMiningActive = true
+			local jobBlob = tostring(currentJob.blob or "")
+			local wantsSwitch = (currentJob.version ~= activeJobVer) or (jobLeaseId ~= activeLeaseId) or (jobBlob ~= activeBlob)
+			if wantsSwitch then
+				local jobClean = (currentJob.cleanJobs ~= false)
+				local canDefer = (engine.getPhase() > 0) and (not jobClean) and (jobLeaseId ~= exhaustedLeaseId)
+				if not canDefer then
+					if currentJob.version ~= activeJobVer or jobBlob ~= activeBlob then
+						engine.prepareJob(tostring(currentJob.jobId or ""), jobBlob, tostring(currentJob.target or ""))
+						activeBlob = jobBlob
+					end
+					activeJobVer = currentJob.version; activeLeaseId = jobLeaseId
+					nonce = tonumber(currentJob.nonceStart) or 0
+					nonceEnd = tonumber(currentJob.nonceEnd) or (nonce + 5000000)
+					engine.resetPhase()
+				end
+			end
+
+			local nextNonce, sliceCount, sliceSteps, exhausted = engine.runSlice(
+				sliceBudgetSec, nonce, nonceEnd, 1, checkStopOnBoundary, isActive
+			)
+			nonce = nextNonce
+			if exhausted then
+				exhaustedLeaseId = activeLeaseId; exhaustedSlotCount = 1; needLease = true; wakeNetwork()
+			end
+
+			local nowEnd = os.clock()
+			local cycleWall = math.max(nowEnd - lastCycleEndAt, 0.001)
+			lastCycleEndAt = nowEnd
+			pendingHashes = pendingHashes + sliceCount
+			if sliceSteps > 0 then
+				local instRate = (sliceSteps / stepWeight) / cycleWall
+				liveRateHps = (liveRateHps <= 0) and instRate or ((liveRateHps * 0.78) + (instRate * 0.22))
+			end
+			maybePersistRuntimeFeedback(nowEnd)
+
+			for _ = 0, frameSkip do
+				if not isActive() then break end
+				RunService.Heartbeat:Wait()
+			end
+		end
+	end
+end)
+
+-- === END OF BridgeClient.luau ===
