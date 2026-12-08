@@ -1,4 +1,4 @@
-script_text = r"""--!optimize 2
+--!optimize 2
 --!native
 -- Module 2: BridgeClient.luau (Config Sync, Pre-HTTP Calibration, 3/4-Worker Concurrency Probe, 45+ FPS Governor, HMAC Bridge Loop)
 
@@ -1791,5 +1791,4 @@ task.spawn(function()
 			end
 		end
 	end
-end)"""
-print(script_text)
+end)
