@@ -1,4 +1,3 @@
--- === BridgeClient.luau (All 1974 lines, 71967 bytes) ===
 --!optimize 2
 --!native
 -- Module 2: BridgeClient.luau (Delta ARM64 Full-Core Takeover, Pre-HTTP Big-Core Benchmark + JSON Cache, HMAC Bridge Loop)
@@ -1973,5 +1972,3 @@ task.spawn(function()
 		end
 	end
 end)
-
--- === END OF BridgeClient.luau ===
