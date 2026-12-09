@@ -1,4 +1,3 @@
--- === YespowerTide.luau PART 1/2 (Lines 1..1382 of 2764) ===
 --!optimize 2
 --!native
 -- Module 1: YespowerTide.luau (N=2048, r=8, pers=NULL)
@@ -1676,8 +1675,10 @@ local function buildTargetWordsLE(targetHex: string): { number }
 	for i = 1, 8 do
 		local o = (i - 1) * 4 + 1
 		words[i] = bit32.bor(
-			bit32.bor(tBytes[o], bit32.lshift(tBytes[o + 1], 8)),
-			bit32.bor(bit32.lshift(tBytes[o + 2], 16), bit32.lshift(tBytes[o + 3], 24))
+			tBytes[o],
+			bit32.lshift(tBytes[o + 1], 8),
+			bit32.lshift(tBytes[o + 2], 16),
+			bit32.lshift(tBytes[o + 3], 24)
 		)
 	end
 	return words
@@ -1830,8 +1831,10 @@ local function createCoreState(preBuffers: WorkerBuffers?, recordLastDigest: boo
 		for wi = 1, 20 do
 			local o = (wi - 1) * 4 + 1
 			ypHdrWords[wi] = bit32.bor(
-				bit32.bor(bit32.lshift(headerBytes[o], 24), bit32.lshift(headerBytes[o + 1], 16)),
-				bit32.bor(bit32.lshift(headerBytes[o + 2], 8), headerBytes[o + 3])
+				bit32.lshift(headerBytes[o], 24),
+				bit32.lshift(headerBytes[o + 1], 16),
+				bit32.lshift(headerBytes[o + 2], 8),
+				headerBytes[o + 3]
 			)
 		end
 		for i = 1, 8 do ypHdrMidstate[i] = IV_SHA256[i] end
@@ -2683,7 +2686,7 @@ local function benchmarkSingleCore(
 	local secPerStep = secPerPhase3 * (2048 / 2732) + secPerPhase4 * (684 / 2732)
 	local estHashTimeSec = (15 * secPerShaBlock) + (768 * secPerSalsa) + (2732 * secPerStep)
 	local singleCoreHps = 1.0 / math.max(estHashTimeSec, 1e-6)
-	local exactStepWeight = DEFAULT_YP_TIDE_WEIGHT
+	local exactStepWeight = math.max(100, estHashTimeSec / math.max(secPerStep, 1e-9))
 	local nativeLikely = (secPerStep < 0.00018)
 	local maxBatchSteps = (secPerStep <= 0.000035) and 2048 or ((secPerStep <= 0.000080) and 1024 or ((secPerStep <= 0.000160) and 512 or 256))
 
@@ -2763,4 +2766,3 @@ return {
 	createEngine = createEngine,
 	benchmarkSingleCore = benchmarkSingleCore,
 }
--- === END OF YespowerTide.luau PART 2/2 ===
