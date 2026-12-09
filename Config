@@ -6,11 +6,11 @@
   "targetFps": 45,
   "boostAboveFps": 45,
   "pauseBelowFps": 7,
-  "resumeAtFps": 13,
+  "resumeAtFps": 21,
   "minSliceSec": 0.001,
   "maxSliceSec": 0.022,
   "rampIntervalSec": 0.45,
   "minCores": 1,
-  "maxCores": 4,
+  "maxCores": 5,
   "debug": false
 }
