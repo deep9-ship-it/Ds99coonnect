@@ -1,6 +1,6 @@
 --!optimize 2
 --!native
--- Module 2: BridgeClient.luau (Alephium BLAKE3 | GitHub Config & Kernel Direct Fetch, Pre-HTTP Calibration, 3/4-Worker Probe, 45+ FPS Governor)
+-- Module 2: BridgeClient.luau (Config Sync, Pre-HTTP Calibration, 3/4-Worker Concurrency Probe, 45+ FPS Governor, HMAC Bridge Loop)
 
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
@@ -8,13 +8,13 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local CONFIG = {
-	-- GitHub Raw JSON Config & Kernel Module (Direct Fetch Only, No Local Files)
+	-- GitHub Raw JSON Config & Kernel Module
 	ConfigRawUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Config",
-	KernelModuleUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Blake3Alph.luau",
+	KernelModuleUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Yespowerukky.luau",
 	ConfigCacheBust = true,
 	ConfigMinRefreshIntervalSec = 4,
 
-	-- Local Preset / Fallback (used only if GitHub Raw Config is unreachable or invalid)
+	-- Local Preset / Fallback (used only if GitHub Raw is unreachable or invalid)
 	BridgeUrl = "https://quick-fox-b050c155.tunnl.gg",
 	BridgeKey = "DSproject-74928163",
 
@@ -24,7 +24,7 @@ local CONFIG = {
 	ClockResyncSec = 600,
 
 	-- Client Calibration & Persistence (Tested BEFORE any bridge HTTP GET/POST)
-	PerfProfileFile = "ds_bridge_alph_profile.json",
+	PerfProfileFile = "ds_ukky_perf_profile.json",
 	BenchPerFrameBudgetSec = 0.0055,
 	BenchCoreSweepSec = 0.055,
 
@@ -46,6 +46,7 @@ local CONFIG = {
 	LagSpikeDtSec = 0.065,
 	LagSpikeCooldownSec = 0.35,
 
+	ForceSubmitAllAlgos = false,
 	Debug = false,
 }
 
@@ -66,7 +67,7 @@ end
 
 local function debugLog(msg: any)
 	if CONFIG.Debug then
-		print("[DSBridge-ALPH] " .. tostring(msg))
+		print("[DSBridge-UKY] " .. tostring(msg))
 	end
 end
 
@@ -291,11 +292,12 @@ local function savePerfProfileJson(tbl: { [string]: any }): boolean
 end
 
 -- ============================================================================
--- Module 1 Loader (Blake3Alph.luau): Direct GitHub Raw Fetch Only (No Local Files)
+-- Module 1 Loader (Yespowerukky.luau): Direct GitHub Raw Fetch Only (No Local Files)
 -- ============================================================================
 local function loadKernelModuleSource(): (string?, any?)
 	local src: string? = nil
 
+	-- Always fetch latest Yespowerukky.luau directly from GitHub Raw (never check/use local files)
 	if type(REQ_FUNC) == "function" and trimStr(CONFIG.KernelModuleUrl) ~= "" then
 		local baseUrl = trimStr(CONFIG.KernelModuleUrl)
 		for attempt = 1, 2 do
@@ -323,7 +325,7 @@ local function loadKernelModuleSource(): (string?, any?)
 	end
 
 	if not src then
-		debugLog("Failed to fetch Blake3Alph.luau from GitHub Raw")
+		debugLog("Failed to fetch Yespowerukky.luau from GitHub Raw")
 		return nil, nil
 	end
 
@@ -479,6 +481,7 @@ local function computeEffectiveTargetFps(baseFps: number): number
 end
 
 local function computeCalibratedCeiling(baseFps: number, engSec: number, effTargetFps: number): number
+	-- Allow closed-loop controller to explore full CONFIG.MaxSliceSec (22ms) when FPS >= 45
 	if baseFps >= (CONFIG.TargetFps + 5.0) then
 		return CONFIG.MaxSliceSec
 	end
@@ -628,6 +631,7 @@ do
 					if cleanWindow then
 						if cleanStreakStart == 0 then cleanStreakStart = now end
 						cleanHoldTicks = cleanHoldTicks + 1
+						-- Clear transient softCeilingSlice quickly (~3.5s) unless hard 60->30 VSync cliff was detected
 						local decayNeed = vsyncCliffDetected and CONFIG.SoftCeilingDecaySec or 3.5
 						if softCeilingSlice and (now - softCeilingSetAt) >= decayNeed and (now - cleanStreakStart) >= 2.5 then
 							if vsyncCliffDetected then
@@ -886,12 +890,16 @@ end
 -- ============================================================================
 -- Parallel Actor Boot + VSync-Immune Sweep + 3-vs-4 Concurrency Probe
 -- ============================================================================
-local sharedKey = "DS_ALPH_SHARED_" .. tostring(myRunId)
+local sharedKey = "DS_UKKY_SHARED_" .. tostring(myRunId)
 local commEvents: { any } = {}
 
 local function bootAndSweepActors(
 	kernelSource: string,
 	availableActors: number,
+	secPerStep: number,
+	secPerSalsa: number,
+	selectedKernel: string,
+	exactWeight: number,
 	singleCoreHps: number,
 	effTargetFps: number,
 	calMaxSliceSec: number,
@@ -924,15 +932,15 @@ local function bootAndSweepActors(
 		cleanJobs = 1,
 		nextNonce = 0,
 		nonceEnd = 0,
-		chunkSize = 2048,
+		chunkSize = 16,
+		kernelMode = (selectedKernel == "unrolled") and 1 or 0,
 		maxBatchSteps = maxBatchSteps,
 		jobId = "",
 		blob = "",
 		target = "",
-		chainIndex = 0,
-		noncePrefix = "",
 		hits = 0,
-		initHps = singleCoreHps,
+		initSecPerStep = secPerStep,
+		initSecPerSalsa = secPerSalsa,
 		benchMode = 0,
 		benchGen = 0,
 		benchActiveW = 1,
@@ -941,6 +949,7 @@ local function bootAndSweepActors(
 	for k = 1, 4 do
 		local ks = tostring(k)
 		initTable["h_" .. ks] = 0
+		initTable["s_" .. ks] = 0
 		initTable["bs_" .. ks] = 0
 		initTable["bt_" .. ks] = 0
 	end
@@ -1074,6 +1083,7 @@ local function bootAndSweepActors(
 		local testSliceSec = clamp(CONFIG.BenchPerFrameBudgetSec * 0.85, 0.0025, 0.0055)
 		st.benchSliceSec = testSliceSec
 
+		-- Warm-up frames for Actor 2MB buffer fault-in
 		st.benchGen = 1
 		st.benchActiveW = readyCount
 		st.benchMode = 1
@@ -1107,19 +1117,20 @@ local function bootAndSweepActors(
 			local wallElapsed = max(clock() - sweepStart, 1e-4)
 			st.benchMode = 0
 
-			local totalHashes = 0
+			local totalSteps = 0
 			local sumCpuSec = 0
 			for i = 1, k do
 				local is = tostring(i)
-				totalHashes = totalHashes + (tonumber(st["bs_" .. is]) or 0)
+				totalSteps = totalSteps + (tonumber(st["bs_" .. is]) or 0)
 				sumCpuSec = sumCpuSec + (tonumber(st["bt_" .. is]) or 0)
 			end
 
 			local avgActorCpuSec = max(sumCpuSec / k, testSliceSec * sweepFrames)
 			local targetDuty = clamp(calMaxSliceSec * effTargetFps, 0.15, 0.92)
-			local cpuNormBurstHps = totalHashes / max(avgActorCpuSec, 1e-4)
+			-- VSync-immune CPU-normalized throughput across k cores
+			local cpuNormBurstHps = (totalSteps / exactWeight) / max(avgActorCpuSec, 1e-4)
 			local projectedHps = cpuNormBurstHps * targetDuty
-			local sweepWallHps = totalHashes / wallElapsed
+			local sweepWallHps = (totalSteps / exactWeight) / wallElapsed
 
 			if k == 1 then cpuHps1 = max(cpuNormBurstHps, 1e-6) end
 			local scaling = cpuNormBurstHps / max(cpuHps1, 1e-6)
@@ -1127,13 +1138,13 @@ local function bootAndSweepActors(
 
 			table.insert(sweepResults, {
 				cores = k,
-				totalHps = floor(sweepWallHps * 10 + 0.5) / 10,
-				projectedHps = floor(projectedHps * 10 + 0.5) / 10,
+				totalHps = floor(sweepWallHps * 1000 + 0.5) / 1000,
+				projectedHps = floor(projectedHps * 1000 + 0.5) / 1000,
 				scalingFactor = floor(scaling * 100 + 0.5) / 100,
 				avgFps = floor(avgFpsK * 10 + 0.5) / 10,
 				worstDtMs = floor(worstDt * 10000 + 0.5) / 10,
 			})
-			debugLog(format("Sweep %dC: proj=%.1f H/s (%.2fx) wall=%.1f H/s avgFps=%.1f", k, projectedHps, scaling, sweepWallHps, avgFpsK))
+			debugLog(format("Sweep %dC: proj=%.2f H/s (%.2fx) wall=%.2f H/s avgFps=%.1f", k, projectedHps, scaling, sweepWallHps, avgFpsK))
 		end
 		st.benchMode = 0
 
@@ -1149,6 +1160,7 @@ local function bootAndSweepActors(
 				end
 			end
 
+			-- 2-frame saturation probe for 3-worker-thread cap on live Roblox clients (prevents 2-wave 4-Actor trap!)
 			if optimalCores >= 4 and readyCount >= 4 and isActive() then
 				local probeSlice = clamp(calMaxSliceSec * 0.60, 0.0095, 0.0115)
 				st.benchSliceSec = probeSlice
@@ -1171,7 +1183,7 @@ local function bootAndSweepActors(
 				if frameDt4 >= (frameDt3 * 1.50) and frameDt4 >= (probeSlice * 1.80) then
 					detectedConcurrency = 3
 					optimalCores = 3
-					debugLog(format("3-worker concurrency cap detected (3C=%.1fms vs 4C=%.1fms) -> locked 3C", frameDt3 * 1000, frameDt4 * 1000))
+					debugLog(format("3-worker concurrency cap detected (3C=%.1fms vs 4C=%.1fms @ %.1fms slice) -> locked 3C", frameDt3 * 1000, frameDt4 * 1000, probeSlice * 1000))
 				else
 					detectedConcurrency = 4
 				end
@@ -1265,13 +1277,13 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	CONFIG.BoostAboveFps = effectiveTargetFps
 	calibratedMaxSliceSec = computeCalibratedCeiling(baselineFps, engineFrameSec, effectiveTargetFps)
 
-	-- 2) Run Module 1 KAT + Single-Core BLAKE3 Benchmark
+	-- 2) Run Module 1 Kernel A/B + KAT Benchmark
 	local kRes = kernelMod.benchmarkKernels(RunService, isActive, CONFIG.BenchPerFrameBudgetSec)
 	if not kRes.katPassed then
 		return {
 			kernelRes = kRes,
 			recommendedCores = 1,
-			nonceChunkSize = 2048,
+			nonceChunkSize = 4,
 			sharedSt = nil,
 			readySlots = {},
 			actorConns = {},
@@ -1291,6 +1303,10 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	local hasActors, st, readySlots, actorConns, recCores, peakHps, coreSweep, detectedConcurrency = bootAndSweepActors(
 		kernelSource,
 		availableActors,
+		kRes.secPerStep,
+		kRes.secPerSalsa,
+		kRes.selectedKernel,
+		kRes.exactStepWeight,
 		kRes.singleCoreHps,
 		effectiveTargetFps,
 		calibratedMaxSliceSec,
@@ -1313,12 +1329,13 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	adaptiveSliceSec = startSlice
 	fastWarmupUntil = clock() + 12.0
 
-	local nonceChunkSize = clamp(round(max(2048, peakHps * 0.25)), 2048, 262144)
+	local nonceChunkSize = clamp(round(max(4, peakHps * 2.5)), 4, 128)
 	if hasActors and st then
 		st.chunkSize = nonceChunkSize
 		st.maxBatchSteps = kRes.maxBatchSteps
 		SharedTable.increment(st, "jobEpoch", 1)
 		SharedTable.increment(st, "ctrlEpoch", 1)
+		kRes.reusableBuffers = nil -- Free main-thread 2MB buffers
 	end
 
 	local prevFeedback = (prevProfile and type(prevProfile.runtimeFeedback) == "table") and prevProfile.runtimeFeedback or {}
@@ -1326,8 +1343,7 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	local benchDurationMs = floor((clock() - benchStartWall) * 10000 + 0.5) / 10
 
 	local profileJson = {
-		schemaVersion = 4,
-		algo = "blake3alph",
+		schemaVersion = 3,
 		deviceId = deviceId,
 		deviceType = deviceType,
 		updatedAt = os.time(),
@@ -1349,13 +1365,18 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 			detectedConcurrency = detectedConcurrency,
 		},
 		singleCore = {
-			secPerHashUs = floor((1.0 / max(kRes.singleCoreHps, 1)) * 1e7 + 0.5) / 10,
-			hps = floor(kRes.singleCoreHps * 10 + 0.5) / 10,
+			secPerShaUs = floor(kRes.secPerShaBlock * 1e7 + 0.5) / 10,
+			secPerSalsaUs = floor(kRes.secPerSalsa * 1e7 + 0.5) / 10,
+			secPerPhase3Us = floor(kRes.secPerPhase3 * 1e7 + 0.5) / 10,
+			secPerPhase4Us = floor(kRes.secPerPhase4 * 1e7 + 0.5) / 10,
+			secPerStepUs = floor(kRes.secPerStep * 1e7 + 0.5) / 10,
+			exactStepWeight = floor(kRes.exactStepWeight * 10 + 0.5) / 10,
+			hps = floor(kRes.singleCoreHps * 1000 + 0.5) / 1000,
 		},
 		coreSweep = coreSweep,
 		selected = {
 			optimalCores = hasActors and recCores or 1,
-			measuredPeakHps = floor(peakHps * 10 + 0.5) / 10,
+			measuredPeakHps = floor(peakHps * 1000 + 0.5) / 1000,
 			startSliceMs = floor(startSlice * 10000 + 0.5) / 10,
 			maxSliceMs = floor(calibratedMaxSliceSec * 10000 + 0.5) / 10,
 			nonceChunkSize = nonceChunkSize,
@@ -1363,7 +1384,7 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 		},
 		runtimeFeedback = {
 			lastSustainedHps = tonumber(prevFeedback.lastSustainedHps) or 0,
-			peakSustainedHps = max(prevPeakSustained, floor(peakHps * 10 + 0.5) / 10),
+			peakSustainedHps = max(prevPeakSustained, floor(peakHps * 1000 + 0.5) / 1000),
 			learnedSoftCeilingMs = learnedSoftMs or 0,
 			thermalDownscaleCount = tonumber(prevFeedback.thermalDownscaleCount) or 0,
 		},
@@ -1373,7 +1394,7 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	savePerfProfileJson(profileJson)
 
 	debugLog(format(
-		"Bench (%s): fps=%.1f target=%.1f kernel=%s kat=%s 1C=%.1fH/s best=%dC(conc=%d,%.1fH/s) start=%.1fms max=%.1fms",
+		"Bench (%s): fps=%.1f target=%.1f kernel=%s kat=%s 1C=%.2fH/s best=%dC(conc=%d,%.2fH/s) start=%.1fms max=%.1fms",
 		deviceType, baselineFps, effectiveTargetFps, kRes.selectedKernel, tostring(kRes.katPassed),
 		kRes.singleCoreHps, hasActors and recCores or 1, detectedConcurrency, peakHps,
 		startSlice * 1000, calibratedMaxSliceSec * 1000
@@ -1430,7 +1451,7 @@ task.spawn(function()
 				if respPoolId ~= "" and currentPoolId ~= "" and respPoolId ~= currentPoolId then pendingShares = {} end
 				if respPoolId ~= "" then currentPoolId = respPoolId end
 
-				if poolOnline and not globalPaused and type(data.job) == "table" and tostring(data.job.algo or ""):lower() == "blake3alph" then
+				if poolOnline and not globalPaused and type(data.job) == "table" and (tostring(data.job.algo or ""):lower() == "yespower" or tostring(data.job.algo or ""):lower() == "yespowerukky") then
 					currentJob = data.job
 					currentJobVersion = tonumber(data.job.version) or tonumber(data.jobVersion) or 0
 					needLease = false; exhaustedLeaseId = -1; exhaustedSlotFlags = {}; exhaustedSlotCount = 0
@@ -1476,7 +1497,7 @@ task.spawn(function()
 				fps = floor(currentFps * 10) / 10,
 				budgetPct = budgetPct,
 				state = stateTag,
-				rateHps = floor(liveRateHps * 10 + 0.5) / 10,
+				rateHps = floor(liveRateHps * 1000 + 0.5) / 1000,
 				hashesDelta = hDelta,
 				hitsDelta = hitDelta,
 				jobVersion = currentJobVersion,
@@ -1504,7 +1525,7 @@ task.spawn(function()
 				if globalPaused or not poolOnline then
 					currentJob = nil; currentJobVersion = 0; needLease = false
 				elseif type(data.job) == "table" then
-					if tostring(data.job.algo or ""):lower() == "blake3alph" then
+					if (tostring(data.job.algo or ""):lower() == "yespower" or tostring(data.job.algo or ""):lower() == "yespowerukky") then
 						local incomingLid = tonumber(data.job.leaseId) or 0
 						local incomingVer = tonumber(data.job.version) or tonumber(data.jobVersion) or currentJobVersion
 						local incomingBlob = tostring(data.job.blob or "")
@@ -1557,7 +1578,7 @@ task.spawn(function()
 		return
 	end
 	if not profile.kernelRes.katPassed then
-		debugLog("Blake3Alph KAT failed! Halting to prevent invalid shares.")
+		debugLog("YespowerUkky KAT failed! Halting to prevent invalid shares.")
 		if profile.sharedSt then
 			pcall(function() profile.sharedSt.active = 0; profile.sharedSt.runId = -1 end)
 		end
@@ -1570,6 +1591,7 @@ task.spawn(function()
 	end
 
 	local kRes = profile.kernelRes
+	local stepWeight = (kRes.exactStepWeight > 0) and kRes.exactStepWeight or kernelMod.DEFAULT_YP_UKKY_WEIGHT
 	local st = profile.sharedSt
 	local hasActors = (st ~= nil and #profile.readySlots > 0)
 
@@ -1597,7 +1619,7 @@ task.spawn(function()
 			lastProfilePersistAt = now
 			local rf = activePerfProfile.runtimeFeedback
 			if type(rf) == "table" then
-				local roundedLive = floor(liveRateHps * 10 + 0.5) / 10
+				local roundedLive = floor(liveRateHps * 1000 + 0.5) / 1000
 				rf.lastSustainedHps = roundedLive
 				rf.peakSustainedHps = max(tonumber(rf.peakSustainedHps) or 0, roundedLive)
 				rf.learnedSoftCeilingMs = floor((softCeilingSlice or adaptiveSliceSec) * 10000 + 0.5) / 10
@@ -1611,11 +1633,11 @@ task.spawn(function()
 	if hasActors and st then
 		local lastPollAt = clock()
 		local lastSlotH = table.create(4, 0)
+		local lastSlotS = table.create(4, 0)
 		local lastHits = 0
 		local pushedJobVer = -1
 		local pushedLeaseId = -1
 		local pushedBlob = ""
-		local pushedPrefix = ""
 		local lastPushedActive = -1
 		local lastPushedWorkers = -1
 		local lastPushedSlice = -1
@@ -1632,8 +1654,7 @@ task.spawn(function()
 			if canRun and currentJob then
 				isMiningActive = true
 				local jobBlob = tostring(currentJob.blob or "")
-				local jobPrefix = tostring(currentJob.noncePrefix or "")
-				if currentJob.version ~= pushedJobVer or jobLeaseId ~= pushedLeaseId or jobBlob ~= pushedBlob or jobPrefix ~= pushedPrefix then
+				if currentJob.version ~= pushedJobVer or jobLeaseId ~= pushedLeaseId or jobBlob ~= pushedBlob then
 					local nStart = tonumber(currentJob.nonceStart) or 0
 					local nEnd = tonumber(currentJob.nonceEnd) or (nStart + 5000000)
 					st.jobVer = tonumber(currentJob.version) or 0
@@ -1645,9 +1666,7 @@ task.spawn(function()
 					st.jobId = tostring(currentJob.jobId or "")
 					st.blob = jobBlob
 					st.target = tostring(currentJob.target or "")
-					st.chainIndex = tonumber(currentJob.chainIndex) or 0
-					st.noncePrefix = jobPrefix
-					pushedJobVer = currentJob.version; pushedLeaseId = jobLeaseId; pushedBlob = jobBlob; pushedPrefix = jobPrefix
+					pushedJobVer = currentJob.version; pushedLeaseId = jobLeaseId; pushedBlob = jobBlob
 					jobChanged = true
 				end
 				if lastPushedActive ~= 1 or lastPushedWorkers ~= activeWorkerCores or lastPushedSlice ~= sliceBudgetSec or lastPushedSkip ~= frameSkip then
@@ -1670,14 +1689,13 @@ task.spawn(function()
 			local now = clock()
 			local dtPoll = now - lastPollAt
 			if dtPoll >= 0.30 then
-				local dHashes = 0
+				local dHashes, dSteps = 0, 0
 				for k = 1, bootedWorkerCores do
 					local ks = tostring(k)
 					local ch = tonumber(st["h_" .. ks]) or 0
-					if ch > lastSlotH[k] then
-						dHashes = dHashes + (ch - lastSlotH[k])
-						lastSlotH[k] = ch
-					end
+					local cs10 = tonumber(st["s_" .. ks]) or 0
+					if ch > lastSlotH[k] then dHashes = dHashes + (ch - lastSlotH[k]); lastSlotH[k] = ch end
+					if cs10 > lastSlotS[k] then dSteps = dSteps + ((cs10 - lastSlotS[k]) / 10); lastSlotS[k] = cs10 end
 				end
 				local curHits = tonumber(st.hits) or 0
 				local dHits = max(0, curHits - lastHits)
@@ -1685,8 +1703,8 @@ task.spawn(function()
 
 				pendingHashes = pendingHashes + dHashes
 				pendingHits = pendingHits + dHits
-				if dHashes > 0 then
-					local instRate = dHashes / dtPoll
+				if dSteps > 0 then
+					local instRate = (dSteps / stepWeight) / dtPoll
 					liveRateHps = (liveRateHps <= 0) and instRate or ((liveRateHps * 0.78) + (instRate * 0.22))
 				end
 				maybePersistRuntimeFeedback(now)
@@ -1709,28 +1727,29 @@ task.spawn(function()
 				wakeNetwork()
 			end
 		end,
-		kRes.singleCoreHps,
+		kRes.reusableBuffers,
+		kRes.secPerStep,
+		kRes.secPerSalsa,
+		(kRes.selectedKernel == "unrolled"),
 		kRes.maxBatchSteps,
 		false
 	)
 
-	local activeJobVer, activeLeaseId, activeBlob, activePrefix = -1, -1, "", ""
+	local activeJobVer, activeLeaseId, activeBlob = -1, -1, ""
 	local nonce, nonceEnd = 0, 0
 	local lastCycleEndAt = clock()
 
 	local function checkStopOnBoundary(): boolean
 		if not currentJob or needLease then return true end
 		local lid = currentJob.leaseId or 0
-		return (currentJob.version ~= activeJobVer)
-			or (lid ~= activeLeaseId)
-			or (tostring(currentJob.blob or "") ~= activeBlob)
-			or (tostring(currentJob.noncePrefix or "") ~= activePrefix)
+		return (currentJob.version ~= activeJobVer) or (lid ~= activeLeaseId) or (tostring(currentJob.blob or "") ~= activeBlob)
 	end
 
 	while isActive() do
 		local sliceBudgetSec, frameSkip = getPlayableSchedule(currentFps)
 		local jobLeaseId = currentJob and (currentJob.leaseId or 0) or -1
 		if not bridgeOnline or not poolOnline or globalPaused or sliceBudgetSec <= 0 or not currentJob or needLease or jobLeaseId == exhaustedLeaseId then
+			if not bridgeOnline or not poolOnline or not currentJob then engine.resetPhase() end
 			isMiningActive = false
 			if isPausedByFps or not bridgeOnline or not poolOnline or globalPaused then liveRateHps = 0 end
 			lastCycleEndAt = clock()
@@ -1738,26 +1757,24 @@ task.spawn(function()
 		else
 			isMiningActive = true
 			local jobBlob = tostring(currentJob.blob or "")
-			local jobPrefix = tostring(currentJob.noncePrefix or "")
-			local wantsSwitch = (currentJob.version ~= activeJobVer) or (jobLeaseId ~= activeLeaseId) or (jobBlob ~= activeBlob) or (jobPrefix ~= activePrefix)
+			local wantsSwitch = (currentJob.version ~= activeJobVer) or (jobLeaseId ~= activeLeaseId) or (jobBlob ~= activeBlob)
 			if wantsSwitch then
-				engine.prepareJob(
-					tostring(currentJob.jobId or ""),
-					jobBlob,
-					tostring(currentJob.target or ""),
-					tonumber(currentJob.chainIndex) or 0,
-					jobPrefix
-				)
-				activeBlob = jobBlob
-				activePrefix = jobPrefix
-				activeJobVer = currentJob.version
-				activeLeaseId = jobLeaseId
-				nonce = tonumber(currentJob.nonceStart) or 0
-				nonceEnd = tonumber(currentJob.nonceEnd) or (nonce + 5000000)
+				local jobClean = (currentJob.cleanJobs ~= false)
+				local canDefer = (engine.getPhase() > 0) and (not jobClean) and (jobLeaseId ~= exhaustedLeaseId)
+				if not canDefer then
+					if currentJob.version ~= activeJobVer or jobBlob ~= activeBlob then
+						engine.prepareJob(tostring(currentJob.jobId or ""), jobBlob, tostring(currentJob.target or ""))
+						activeBlob = jobBlob
+					end
+					activeJobVer = currentJob.version; activeLeaseId = jobLeaseId
+					nonce = tonumber(currentJob.nonceStart) or 0
+					nonceEnd = tonumber(currentJob.nonceEnd) or (nonce + 5000000)
+					engine.resetPhase()
+				end
 			end
 
-			local nextNonce, sliceHashes, exhausted = engine.runSlice(
-				sliceBudgetSec, nonce, nonceEnd, 1, 0, checkStopOnBoundary, isActive, false
+			local nextNonce, sliceCount, sliceSteps, exhausted = engine.runSlice(
+				sliceBudgetSec, nonce, nonceEnd, 1, checkStopOnBoundary, isActive, false
 			)
 			nonce = nextNonce
 			if exhausted then
@@ -1767,9 +1784,9 @@ task.spawn(function()
 			local nowEnd = clock()
 			local cycleWall = max(nowEnd - lastCycleEndAt, 0.001)
 			lastCycleEndAt = nowEnd
-			pendingHashes = pendingHashes + sliceHashes
-			if sliceHashes > 0 then
-				local instRate = sliceHashes / cycleWall
+			pendingHashes = pendingHashes + sliceCount
+			if sliceSteps > 0 then
+				local instRate = (sliceSteps / stepWeight) / cycleWall
 				liveRateHps = (liveRateHps <= 0) and instRate or ((liveRateHps * 0.78) + (instRate * 0.22))
 			end
 			maybePersistRuntimeFeedback(nowEnd)
@@ -1781,3 +1798,5 @@ task.spawn(function()
 		end
 	end
 end)
+
+
