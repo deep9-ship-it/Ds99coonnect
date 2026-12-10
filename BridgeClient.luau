@@ -11,7 +11,6 @@ local CONFIG = {
 	-- GitHub Raw JSON Config & Kernel Module
 	ConfigRawUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Config",
 	KernelModuleUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/YespowerTide.luau",
-	KernelCacheFile = "ds_yespowertide_kernel.luau",
 	ConfigCacheBust = true,
 	ConfigMinRefreshIntervalSec = 4,
 
@@ -293,61 +292,40 @@ local function savePerfProfileJson(tbl: { [string]: any }): boolean
 end
 
 -- ============================================================================
--- Module 1 Loader (YespowerTide.luau): GitHub Raw -> Local File Cache
+-- Module 1 Loader (YespowerTide.luau): Direct GitHub Raw Fetch Only (No Local Files)
 -- ============================================================================
 local function loadKernelModuleSource(): (string?, any?)
 	local src: string? = nil
 
-	-- 1. Try local repo file first if executing from workspace/repo folder
-	local okLocal, localSrc = pcall(function()
-		if type(isfile) == "function" and type(readfile) == "function" and isfile("YespowerTide.luau") then
-			return readfile("YespowerTide.luau")
-		end
-		return nil
-	end)
-	if okLocal and type(localSrc) == "string" and #localSrc > 2000 then
-		src = localSrc
-	end
-
-	-- 2. Fetch latest YespowerTide.luau from GitHub Raw if configured
-	if not src and type(REQ_FUNC) == "function" and trimStr(CONFIG.KernelModuleUrl) ~= "" then
-		local kUrl = trimStr(CONFIG.KernelModuleUrl)
-		if CONFIG.ConfigCacheBust then
-			local sep = kUrl:find("?", 1, true) and "&" or "?"
-			kUrl = kUrl .. sep .. "cb=" .. tostring(floor(os.time()))
-		end
-		local okReq, res = pcall(REQ_FUNC, {
-			Url = kUrl,
-			Method = "GET",
-			Headers = { ["Accept"] = "text/plain", ["Cache-Control"] = "no-cache" },
-		})
-		if okReq and type(res) == "table" and res.StatusCode == 200 and type(res.Body) == "string" and #res.Body > 2000 then
-			local trimmed = trimStr(res.Body)
-			if trimmed:sub(1, 1) ~= "<" then
-				src = res.Body
-				pcall(function()
-					if type(writefile) == "function" then
-						writefile(CONFIG.KernelCacheFile, res.Body)
-					end
-				end)
+	-- Always fetch latest YespowerTide.luau directly from GitHub Raw (never check/use local files)
+	if type(REQ_FUNC) == "function" and trimStr(CONFIG.KernelModuleUrl) ~= "" then
+		local baseUrl = trimStr(CONFIG.KernelModuleUrl)
+		for attempt = 1, 2 do
+			local kUrl = baseUrl
+			if CONFIG.ConfigCacheBust then
+				local sep = kUrl:find("?", 1, true) and "&" or "?"
+				kUrl = kUrl .. sep .. "cb=" .. tostring(floor(os.time())) .. "_" .. tostring(math.random(1000, 9999))
+			end
+			local okReq, res = pcall(REQ_FUNC, {
+				Url = kUrl,
+				Method = "GET",
+				Headers = { ["Accept"] = "text/plain", ["Cache-Control"] = "no-cache" },
+			})
+			if okReq and type(res) == "table" and res.StatusCode == 200 and type(res.Body) == "string" and #res.Body > 2000 then
+				local trimmed = trimStr(res.Body)
+				if trimmed:sub(1, 1) ~= "<" then
+					src = res.Body
+					break
+				end
+			end
+			if attempt == 1 and isActive() then
+				task.wait(0.35)
 			end
 		end
 	end
 
-	-- 3. Fallback to cached kernel file on disk
 	if not src then
-		local okCache, cachedSrc = pcall(function()
-			if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG.KernelCacheFile) then
-				return readfile(CONFIG.KernelCacheFile)
-			end
-			return nil
-		end)
-		if okCache and type(cachedSrc) == "string" and #cachedSrc > 2000 then
-			src = cachedSrc
-		end
-	end
-
-	if not src then
+		debugLog("Failed to fetch YespowerTide.luau from GitHub Raw")
 		return nil, nil
 	end
 
@@ -1301,6 +1279,16 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 
 	-- 2) Run Module 1 Kernel A/B + KAT Benchmark
 	local kRes = kernelMod.benchmarkKernels(RunService, isActive, CONFIG.BenchPerFrameBudgetSec)
+	if not kRes.katPassed then
+		return {
+			kernelRes = kRes,
+			recommendedCores = 1,
+			nonceChunkSize = 8,
+			sharedSt = nil,
+			readySlots = {},
+			actorConns = {},
+		}
+	end
 
 	-- 3) Parallel Actor Sweep + 3-vs-4 Concurrency Probe
 	local availableActors = 0
@@ -1571,6 +1559,12 @@ end)
 -- 2. Main Calibration & Mining Orchestrator
 -- ============================================================================
 task.spawn(function()
+	fetchRemoteConfig(true)
+	if not isActive() then
+		releaseBenchmarkGate()
+		return
+	end
+
 	local kernelSource, kernelMod = loadKernelModuleSource()
 	if not isActive() or not kernelSource or not kernelMod then
 		releaseBenchmarkGate()
@@ -1581,6 +1575,18 @@ task.spawn(function()
 	local profile = measureAndCalibrateBeforeHttp(kernelSource, kernelMod)
 	if not isActive() then
 		releaseBenchmarkGate()
+		return
+	end
+	if not profile.kernelRes.katPassed then
+		debugLog("YespowerTide KAT failed! Halting to prevent invalid shares.")
+		if profile.sharedSt then
+			pcall(function() profile.sharedSt.active = 0; profile.sharedSt.runId = -1 end)
+		end
+		for _, c in ipairs(profile.actorConns) do
+			pcall(function() c:Disconnect() end)
+		end
+		releaseBenchmarkGate()
+		reportStartupOnce(false)
 		return
 	end
 
