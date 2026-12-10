@@ -1,11 +1,13 @@
+-- === BridgeClient.luau (All 1974 lines, 71967 bytes) ===
 --!optimize 2
 --!native
--- Module 2: BridgeClient.luau (Config Sync, Pre-HTTP Calibration, 3/4-Worker Concurrency Probe, 45+ FPS Governor, HMAC Bridge Loop)
+-- Module 2: BridgeClient.luau (Delta ARM64 Full-Core Takeover, Pre-HTTP Big-Core Benchmark + JSON Cache, HMAC Bridge Loop)
 
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
 
 local CONFIG = {
 	-- GitHub Raw JSON Config & Kernel Module
@@ -24,16 +26,30 @@ local CONFIG = {
 	HeartbeatSec = 4,
 	ClockResyncSec = 600,
 
-	-- Client Calibration & Persistence (Tested BEFORE any bridge HTTP GET/POST)
+	-- Pre-HTTP Calibration & Persistence (Tested STRICTLY BEFORE HTTP GET /job; zero disk/JSON inside hash loop)
 	PerfProfileFile = "ds_bridge_perf_profile.json",
-	BenchPerFrameBudgetSec = 0.0055,
-	BenchCoreSweepSec = 0.055,
+	ForceRebenchmark = false,
+	BenchPerFrameBudgetSec = 0.012,
+	BenchKatBudgetSec = 0.045,
+	BenchCoreSweepSec = 1.80,
+	BenchCoreSliceSec = 0.035,
 
-	-- Device-Measured Core Bounds (strictly 1 core min, 4 cores max)
+	-- Big/Prime Core Bounds (1 core min guaranteed full takeover, up to 4-6 max)
 	MinCores = 1,
-	MaxCores = 4,
+	MaxCores = 6,
 
-	-- Smooth 0-120+ FPS Closed-Loop Controller ("If >= 45 FPS -> increase power")
+	-- Full-Core Takeover Settings (Take over 1 full core minimum at ~97-99% duty cycle)
+	TakeoverMode = "full_core", -- "full_core" | "fps_governed"
+	FullCoreMinSliceSec = 0.18,
+	FullCoreTargetSliceSec = 0.28,
+	FullCoreMaxSliceSec = 0.42,
+
+	-- Delta Executor Engine/Thermal Optimization (keeps Big ARM64 cores at max boost)
+	Disable3DRendering = true,
+	StripEffectsForThermals = true,
+	ExecutorFpsCap = 240,
+
+	-- Optional FPS-Governed Fallback Parameters (only used if remote Config switches TakeoverMode = "fps_governed")
 	TargetFps = 45,
 	TargetDeadbandLowFps = 44.2,
 	BoostAboveFps = 45.0,
@@ -106,26 +122,7 @@ local REQ_FUNC = (request or http_request or (http and http.request) or (syn and
 -- ============================================================================
 -- Compact Typed SHA-256 + HMAC-SHA256 for Bridge Auth
 -- ============================================================================
-local bxor = bit32.bxor
-local band = bit32.band
-local bor = bit32.bor
-local lshift = bit32.lshift
-local rshift = bit32.rshift
-local rrotate = bit32.rrotate
-
-local floor = math.floor
-local ceil = math.ceil
-local round = math.round
-local clamp = math.clamp
-local min = math.min
-local max = math.max
-local clock = os.clock
-local format = string.format
-local char = string.char
-local byte = string.byte
-
 local TWO_32 = 4294967296.0
-local MASK_32 = 0xFFFFFFFF
 
 local K_SHA: { number } = {
 	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -139,7 +136,12 @@ local K_SHA: { number } = {
 }
 
 local function u32ToBytes(n: number): string
-	return char(band(rshift(n, 24), 0xFF), band(rshift(n, 16), 0xFF), band(rshift(n, 8), 0xFF), band(n, 0xFF))
+	return string.char(
+		bit32.band(bit32.rshift(n, 24), 0xFF),
+		bit32.band(bit32.rshift(n, 16), 0xFF),
+		bit32.band(bit32.rshift(n, 8), 0xFF),
+		bit32.band(n, 0xFF)
+	)
 end
 
 local SHA_H = table.create(8, 0)
@@ -151,35 +153,35 @@ local function sha256CompressWords(H: { number }, W: { number })
 	for t = 17, 64 do
 		local w15 = W[t - 15]
 		local w2 = W[t - 2]
-		local s0 = bxor(bxor(rrotate(w15, 7), rrotate(w15, 18)), rshift(w15, 3))
-		local s1 = bxor(bxor(rrotate(w2, 17), rrotate(w2, 19)), rshift(w2, 10))
-		W[t] = band(W[t - 16] + s0 + W[t - 7] + s1, MASK_32)
+		local s0 = bit32.bxor(bit32.rrotate(w15, 7), bit32.rrotate(w15, 18), bit32.rshift(w15, 3))
+		local s1 = bit32.bxor(bit32.rrotate(w2, 17), bit32.rrotate(w2, 19), bit32.rshift(w2, 10))
+		W[t] = bit32.band(W[t - 16] + s0 + W[t - 7] + s1, 0xFFFFFFFF)
 	end
 	local a, b, c, d = H[1], H[2], H[3], H[4]
 	local e, f, g, h = H[5], H[6], H[7], H[8]
 	for t = 1, 64 do
-		local S1 = bxor(bxor(rrotate(e, 6), rrotate(e, 11)), rrotate(e, 25))
-		local ch = bxor(g, band(e, bxor(f, g)))
+		local S1 = bit32.bxor(bit32.rrotate(e, 6), bit32.rrotate(e, 11), bit32.rrotate(e, 25))
+		local ch = bit32.bxor(g, bit32.band(e, bit32.bxor(f, g)))
 		local temp1 = h + S1 + ch + K_SHA[t] + W[t]
-		local S0 = bxor(bxor(rrotate(a, 2), rrotate(a, 13)), rrotate(a, 22))
-		local maj = bor(band(a, b), band(c, bor(a, b)))
+		local S0 = bit32.bxor(bit32.rrotate(a, 2), bit32.rrotate(a, 13), bit32.rrotate(a, 22))
+		local maj = bit32.bor(bit32.band(a, b), bit32.band(c, bit32.bor(a, b)))
 		local temp2 = S0 + maj
 		h, g, f = g, f, e
 		e = d + temp1
 		d, c, b = c, b, a
 		a = temp1 + temp2
 	end
-	H[1] = band(H[1] + a, MASK_32); H[2] = band(H[2] + b, MASK_32)
-	H[3] = band(H[3] + c, MASK_32); H[4] = band(H[4] + d, MASK_32)
-	H[5] = band(H[5] + e, MASK_32); H[6] = band(H[6] + f, MASK_32)
-	H[7] = band(H[7] + g, MASK_32); H[8] = band(H[8] + h, MASK_32)
+	H[1] = bit32.band(H[1] + a, 0xFFFFFFFF); H[2] = bit32.band(H[2] + b, 0xFFFFFFFF)
+	H[3] = bit32.band(H[3] + c, 0xFFFFFFFF); H[4] = bit32.band(H[4] + d, 0xFFFFFFFF)
+	H[5] = bit32.band(H[5] + e, 0xFFFFFFFF); H[6] = bit32.band(H[6] + f, 0xFFFFFFFF)
+	H[7] = bit32.band(H[7] + g, 0xFFFFFFFF); H[8] = bit32.band(H[8] + h, 0xFFFFFFFF)
 end
 
 local function sha256Raw(msg: string): string
 	local len = #msg
 	local padZero = (56 - ((len + 1) % 64)) % 64
 	local bitLen = len * 8
-	local hi = floor(bitLen / TWO_32)
+	local hi = math.floor(bitLen / TWO_32)
 	local lo = bitLen % TWO_32
 	local padded = msg .. "\128" .. string.rep("\0", padZero) .. u32ToBytes(hi) .. u32ToBytes(lo)
 
@@ -189,8 +191,11 @@ local function sha256Raw(msg: string): string
 	for pos = 1, #padded, 64 do
 		for t = 1, 16 do
 			local o = pos + (t - 1) * 4
-			local b1, b2, b3, b4 = byte(padded, o, o + 3)
-			SHA_W[t] = bor(bor(lshift(b1, 24), lshift(b2, 16)), bor(lshift(b3, 8), b4))
+			local b1, b2, b3, b4 = string.byte(padded, o, o + 3)
+			SHA_W[t] = bit32.bor(
+				bit32.bor(bit32.lshift(b1, 24), bit32.lshift(b2, 16)),
+				bit32.bor(bit32.lshift(b3, 8), b4)
+			)
 		end
 		sha256CompressWords(SHA_H, SHA_W)
 	end
@@ -199,15 +204,24 @@ local function sha256Raw(msg: string): string
 		.. u32ToBytes(SHA_H[5]) .. u32ToBytes(SHA_H[6]) .. u32ToBytes(SHA_H[7]) .. u32ToBytes(SHA_H[8])
 end
 
+local function sha256Hex(msg: string): string
+	local raw = sha256Raw(msg)
+	local out = table.create(32)
+	for i = 1, 32 do
+		out[i] = string.format("%02x", string.byte(raw, i))
+	end
+	return table.concat(out)
+end
+
 local function hmacSha256Hex(key: string, msg: string): string
 	if #key > 64 then
 		key = sha256Raw(key)
 	end
 	local kLen = #key
 	for i = 1, kLen do
-		local kb = byte(key, i)
-		HMAC_IPAD[i] = char(bxor(kb, 0x36))
-		HMAC_OPAD[i] = char(bxor(kb, 0x5c))
+		local kb = string.byte(key, i)
+		HMAC_IPAD[i] = string.char(bit32.bxor(kb, 0x36))
+		HMAC_OPAD[i] = string.char(bit32.bxor(kb, 0x5c))
 	end
 	for i = kLen + 1, 64 do
 		HMAC_IPAD[i] = "6"
@@ -217,9 +231,32 @@ local function hmacSha256Hex(key: string, msg: string): string
 	local raw = sha256Raw(table.concat(HMAC_OPAD) .. inner)
 	local out = table.create(32)
 	for i = 1, 32 do
-		out[i] = format("%02x", byte(raw, i))
+		out[i] = string.format("%02x", string.byte(raw, i))
 	end
 	return table.concat(out)
+end
+
+-- ============================================================================
+-- Delta Executor Hardware / Thermal Optimization (Prevents Big-Core Throttling)
+-- ============================================================================
+local function applyDeltaHardwareTuning()
+	if CONFIG.Disable3DRendering then
+		pcall(function()
+			RunService:Set3dRenderingEnabled(false)
+		end)
+	end
+	if CONFIG.StripEffectsForThermals then
+		pcall(function()
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		end)
+		pcall(function()
+			Lighting.GlobalShadows = false
+			Lighting.FogEnd = 100
+		end)
+	end
+	if type(setfpscap) == "function" and CONFIG.ExecutorFpsCap > 0 then
+		pcall(setfpscap, CONFIG.ExecutorFpsCap)
+	end
 end
 
 -- ============================================================================
@@ -293,7 +330,7 @@ local function savePerfProfileJson(tbl: { [string]: any }): boolean
 end
 
 -- ============================================================================
--- Module 1 Loader (YespowerTide.luau): GitHub Raw -> Local File Cache
+-- Module 1 Loader (YespowerTide.luau): Local Repo -> GitHub Raw -> Disk Cache
 -- ============================================================================
 local function loadKernelModuleSource(): (string?, any?)
 	local src: string? = nil
@@ -314,7 +351,7 @@ local function loadKernelModuleSource(): (string?, any?)
 		local kUrl = trimStr(CONFIG.KernelModuleUrl)
 		if CONFIG.ConfigCacheBust then
 			local sep = kUrl:find("?", 1, true) and "&" or "?"
-			kUrl = kUrl .. sep .. "cb=" .. tostring(floor(os.time()))
+			kUrl = kUrl .. sep .. "cb=" .. tostring(math.floor(os.time()))
 		end
 		local okReq, res = pcall(REQ_FUNC, {
 			Url = kUrl,
@@ -440,6 +477,9 @@ end
 
 if getgenv then
 	getgenv().SILENT_BRIDGE_CLEANUP = function()
+		if CONFIG.Disable3DRendering then
+			pcall(function() RunService:Set3dRenderingEnabled(true) end)
+		end
 		pcall(function() benchDoneEvent:Fire() end)
 		pcall(function() netWakeEvent:Fire() end)
 		pcall(function() mineWakeEvent:Fire() end)
@@ -450,7 +490,7 @@ if getgenv then
 end
 
 -- ============================================================================
--- Shared Runtime State & Uncapped "45+ FPS -> Increase Power" Controller
+-- Shared Runtime State & Full 1-Core Minimum Takeover Scheduler
 -- ============================================================================
 local bridgeOnline = false
 local poolOnline = false
@@ -474,6 +514,7 @@ local baselineFpsGlobal = 60
 local engineFrameSecGlobal = 0.004
 local effectiveTargetFps = CONFIG.TargetFps
 local calibratedMaxSliceSec = CONFIG.MaxSliceSec
+local fullCoreSliceSec = CONFIG.FullCoreTargetSliceSec
 local adaptiveSliceSec = CONFIG.MinSliceSec
 local softCeilingSlice: number? = nil
 local softCeilingSetAt = 0
@@ -499,33 +540,40 @@ local function computeEffectiveTargetFps(baseFps: number): number
 	if baseFps >= (CONFIG.TargetFps + 1.5) then
 		return CONFIG.TargetFps
 	end
-	return clamp(floor(baseFps * 0.88 * 10) / 10, 20.0, CONFIG.TargetFps)
+	return math.clamp(math.floor(baseFps * 0.88 * 10) / 10, 20.0, CONFIG.TargetFps)
 end
 
 local function computeCalibratedCeiling(baseFps: number, engSec: number, effTargetFps: number): number
-	-- Allow closed-loop controller to explore full CONFIG.MaxSliceSec (22ms) when FPS >= 45
 	if baseFps >= (CONFIG.TargetFps + 5.0) then
 		return CONFIG.MaxSliceSec
 	end
-	local frameBudget = 1.0 / max(effTargetFps, 15.0)
-	local headroom = max(CONFIG.MinSliceSec, frameBudget - max(engSec, 0.0012) - 0.0008)
-	return clamp(headroom, CONFIG.MinSliceSec, CONFIG.MaxSliceSec)
+	local frameBudget = 1.0 / math.max(effTargetFps, 15.0)
+	local headroom = math.max(CONFIG.MinSliceSec, frameBudget - math.max(engSec, 0.0012) - 0.0008)
+	return math.clamp(headroom, CONFIG.MinSliceSec, CONFIG.MaxSliceSec)
 end
 
 local function getPlayableSchedule(fps: number): (number, number, number, string)
+	-- Full-core minimum takeover mode: guaranteed 1 full core minimum at ~97-99% duty cycle
+	if CONFIG.TakeoverMode == "full_core" then
+		local slice = math.clamp(fullCoreSliceSec, CONFIG.FullCoreMinSliceSec, CONFIG.FullCoreMaxSliceSec)
+		local pct = math.clamp(math.round((slice / (slice + math.max(engineFrameSecGlobal, 0.002))) * 100), 90, 99)
+		return slice, 0, pct, "FULL_CORE"
+	end
+
+	-- Optional FPS-governed mode (if switched remotely via GitHub Config)
 	if isPausedByFps or fps <= CONFIG.PauseBelowFps then
 		return 0, 0, 0, "FPS_PAUSED"
-	elseif clock() < spikeCooldownUntil then
+	elseif os.clock() < spikeCooldownUntil then
 		return CONFIG.LowFpsSliceSec, 1, 4, "THROTTLED"
 	elseif fps < 14 then
-		return min(adaptiveSliceSec, CONFIG.LowFpsSliceSec), 1, 5, "THROTTLED"
+		return math.min(adaptiveSliceSec, CONFIG.LowFpsSliceSec), 1, 5, "THROTTLED"
 	elseif fps < 22 and baselineFpsGlobal >= 26 then
-		return clamp(adaptiveSliceSec, CONFIG.LowFpsSliceSec, max(CONFIG.MinSliceSec, 0.0016)), 1, 8, "THROTTLED"
+		return math.clamp(adaptiveSliceSec, CONFIG.LowFpsSliceSec, math.max(CONFIG.MinSliceSec, 0.0016)), 1, 8, "THROTTLED"
 	else
-		local maxAllowed = min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale
-		local slice = clamp(adaptiveSliceSec, CONFIG.LowFpsSliceSec, max(CONFIG.LowFpsSliceSec, maxAllowed))
-		local frameRef = max(emaDt, 0.01667)
-		local pct = clamp(round((slice / frameRef) * 100), 2, 95)
+		local maxAllowed = math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale
+		local slice = math.clamp(adaptiveSliceSec, CONFIG.LowFpsSliceSec, math.max(CONFIG.LowFpsSliceSec, maxAllowed))
+		local frameRef = math.max(emaDt, 0.01667)
+		local pct = math.clamp(math.round((slice / frameRef) * 100), 2, 95)
 		local state = (fps < (effectiveTargetFps - 3.0) and slice <= (CONFIG.MinSliceSec * 1.15)) and "THROTTLED" or "MINING"
 		return slice, 0, pct, state
 	end
@@ -554,7 +602,7 @@ end
 
 do
 	local frames = 0
-	local lastTick = clock()
+	local lastTick = os.clock()
 	local spikeWindowStart = lastTick
 	local spikeCount = 0
 	local worstDtInWindow = 0
@@ -569,44 +617,56 @@ do
 			return
 		end
 
-		local clampedDt = clamp(dt, 0.001, 1.0)
+		local clampedDt = math.clamp(dt, 0.001, 2.0)
 		local dtAlpha = (clampedDt > emaDt) and 0.35 or 0.08
 		emaDt = emaDt + dtAlpha * (clampedDt - emaDt)
 		if clampedDt > worstDtInWindow then
 			worstDtInWindow = clampedDt
 		end
 
-		local now = clock()
+		local now = os.clock()
+		frames = frames + 1
+		local elapsed = now - lastTick
+
+		if CONFIG.TakeoverMode == "full_core" then
+			if elapsed >= 0.40 then
+				local instFps = frames / elapsed
+				frames = 0
+				lastTick = now
+				currentFps = currentFps + 0.30 * (instFps - currentFps)
+				worstDtInWindow = 0
+			end
+			return
+		end
+
 		if isMiningActive then
-			local spikeThresh = max(CONFIG.LagSpikeDtSec, emaDt * 2.4)
+			local spikeThresh = math.max(CONFIG.LagSpikeDtSec, emaDt * 2.4)
 			if clampedDt > spikeThresh then
 				spikeCooldownUntil = now + CONFIG.LagSpikeCooldownSec
 				rampHoldoffUntil = now + 1.5
 				spikeCount = spikeCount + 1
 				cleanHoldTicks = 0
 				cleanStreakStart = 0
-				adaptiveSliceSec = max(CONFIG.LowFpsSliceSec, adaptiveSliceSec * 0.68)
+				adaptiveSliceSec = math.max(CONFIG.LowFpsSliceSec, adaptiveSliceSec * 0.68)
 				syncSharedBudgetNow()
 			end
 		end
 
 		if (now - spikeWindowStart) >= 10 then
 			if spikeCount >= 4 then
-				thermalScale = max(0.55, thermalScale * 0.80)
+				thermalScale = math.max(0.55, thermalScale * 0.80)
 				thermalThrottleUntil = now + 15
 				thermalDownscaleCount = thermalDownscaleCount + 1
 				if bootedWorkerCores > 1 and activeWorkerCores > CONFIG.MinCores then
-					activeWorkerCores = max(CONFIG.MinCores, activeWorkerCores - 1)
+					activeWorkerCores = math.max(CONFIG.MinCores, activeWorkerCores - 1)
 				end
 			elseif now > thermalThrottleUntil then
-				thermalScale = min(1.0, thermalScale + 0.12)
+				thermalScale = math.min(1.0, thermalScale + 0.12)
 			end
 			spikeCount = 0
 			spikeWindowStart = now
 		end
 
-		frames = frames + 1
-		local elapsed = now - lastTick
 		if elapsed >= 0.30 then
 			local instFps = frames / elapsed
 			frames = 0
@@ -622,7 +682,7 @@ do
 			end
 
 			local effTarget = effectiveTargetFps
-			local holdLow = max(CONFIG.ResumeAtFps + 1, effTarget - 0.8)
+			local holdLow = math.max(CONFIG.ResumeAtFps + 1, effTarget - 0.8)
 
 			if not isPausedByFps and currentFps <= CONFIG.PauseBelowFps then
 				isPausedByFps = true
@@ -637,7 +697,7 @@ do
 						isPausedByFps = false
 						resumeHoldTicks = 0
 						local resumeTarget = softCeilingSlice and (softCeilingSlice * 0.65) or (CONFIG.MinSliceSec * 1.8)
-						adaptiveSliceSec = clamp(resumeTarget, CONFIG.MinSliceSec, min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale)
+						adaptiveSliceSec = math.clamp(resumeTarget, CONFIG.MinSliceSec, math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale)
 						rampHoldoffUntil = now + 1.2
 						syncSharedBudgetNow()
 					end
@@ -645,26 +705,25 @@ do
 					resumeHoldTicks = 0
 				end
 			elseif now >= spikeCooldownUntil then
-				local effectiveMax = min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale
+				local effectiveMax = math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec) * thermalScale
 				local effectiveMin = (currentFps < 22 and baselineFpsGlobal >= 26) and CONFIG.LowFpsSliceSec or CONFIG.MinSliceSec
 
 				if currentFps >= effTarget then
-					local cleanWindow = worstDtInWindow < max(0.055, emaDt * 2.15)
+					local cleanWindow = worstDtInWindow < math.max(0.055, emaDt * 2.15)
 					if cleanWindow then
 						if cleanStreakStart == 0 then cleanStreakStart = now end
 						cleanHoldTicks = cleanHoldTicks + 1
-						-- Clear transient softCeilingSlice quickly (~3.5s) unless hard 60->30 VSync cliff was detected
 						local decayNeed = vsyncCliffDetected and CONFIG.SoftCeilingDecaySec or 3.5
 						if softCeilingSlice and (now - softCeilingSetAt) >= decayNeed and (now - cleanStreakStart) >= 2.5 then
 							if vsyncCliffDetected then
-								softCeilingSlice = min(effectiveMax, softCeilingSlice * 1.03)
+								softCeilingSlice = math.min(effectiveMax, softCeilingSlice * 1.03)
 								softCeilingSetAt = now
 							else
 								softCeilingSlice = nil
 							end
 						end
 						if bootedWorkerCores > activeWorkerCores and thermalScale >= 0.88 and cleanHoldTicks >= 3 then
-							activeWorkerCores = min(bootedWorkerCores, activeWorkerCores + 1)
+							activeWorkerCores = math.min(bootedWorkerCores, activeWorkerCores + 1)
 							cleanHoldTicks = 0
 							syncSharedBudgetNow()
 						end
@@ -676,7 +735,7 @@ do
 					local rampPeriod = (now < fastWarmupUntil) and 0.28 or CONFIG.RampIntervalSec
 					if cleanWindow and now >= rampHoldoffUntil and (now - lastRampAt) >= rampPeriod then
 						local excessFps = currentFps - effTarget
-						local excessRatio = clamp(excessFps / max(effTarget, 1.0), 0.02, 1.50)
+						local excessRatio = math.clamp(excessFps / math.max(effTarget, 1.0), 0.02, 1.50)
 						local step: number
 						if softCeilingSlice and adaptiveSliceSec >= (softCeilingSlice * 0.92) then
 							step = 0.00022 + excessRatio * 0.00040
@@ -690,7 +749,7 @@ do
 						if now < fastWarmupUntil then
 							step = step * 1.50
 						end
-						local nextSlice = clamp(adaptiveSliceSec + step, effectiveMin, effectiveMax)
+						local nextSlice = math.clamp(adaptiveSliceSec + step, effectiveMin, effectiveMax)
 						if nextSlice ~= adaptiveSliceSec then
 							adaptiveSliceSec = nextSlice
 							lastRampAt = now
@@ -707,12 +766,12 @@ do
 						softCeilingSlice = adaptiveSliceSec * 0.93
 						softCeilingSetAt = now
 					end
-					local errRatio = clamp((effTarget - currentFps) / max(effTarget, 1.0), 0.05, 0.60)
-					local cut = max(0.00025, adaptiveSliceSec * errRatio * 0.62)
-					adaptiveSliceSec = max(effectiveMin, adaptiveSliceSec - cut)
+					local errRatio = math.clamp((effTarget - currentFps) / math.max(effTarget, 1.0), 0.05, 0.60)
+					local cut = math.max(0.00025, adaptiveSliceSec * errRatio * 0.62)
+					adaptiveSliceSec = math.max(effectiveMin, adaptiveSliceSec - cut)
 					rampHoldoffUntil = now + 1.5
 					if bootedWorkerCores > 1 and activeWorkerCores > CONFIG.MinCores and adaptiveSliceSec <= (effectiveMin * 1.25) and currentFps < (effTarget - 5.0) then
-						activeWorkerCores = max(CONFIG.MinCores, activeWorkerCores - 1)
+						activeWorkerCores = math.max(CONFIG.MinCores, activeWorkerCores - 1)
 					end
 					syncSharedBudgetNow()
 				end
@@ -734,12 +793,12 @@ local lastConfigFetchAt = -999
 
 local function applyConfigRecalibration()
 	effectiveTargetFps = computeEffectiveTargetFps(baselineFpsGlobal)
-	CONFIG.TargetDeadbandLowFps = max(CONFIG.ResumeAtFps + 1, effectiveTargetFps - 0.8)
+	CONFIG.TargetDeadbandLowFps = math.max(CONFIG.ResumeAtFps + 1, effectiveTargetFps - 0.8)
 	CONFIG.BoostAboveFps = effectiveTargetFps
 	calibratedMaxSliceSec = computeCalibratedCeiling(baselineFpsGlobal, engineFrameSecGlobal, effectiveTargetFps)
-	adaptiveSliceSec = clamp(adaptiveSliceSec, CONFIG.MinSliceSec, min(CONFIG.MaxSliceSec, calibratedMaxSliceSec))
-	bootedWorkerCores = min(bootedWorkerCores, CONFIG.MaxCores)
-	activeWorkerCores = clamp(activeWorkerCores, CONFIG.MinCores, CONFIG.MaxCores)
+	adaptiveSliceSec = math.clamp(adaptiveSliceSec, CONFIG.MinSliceSec, math.min(CONFIG.MaxSliceSec, calibratedMaxSliceSec))
+	bootedWorkerCores = math.min(bootedWorkerCores, CONFIG.MaxCores)
+	activeWorkerCores = math.clamp(activeWorkerCores, CONFIG.MinCores, CONFIG.MaxCores)
 	if parallelMode and sharedState then
 		sharedState.activeWorkers = activeWorkerCores
 		syncSharedBudgetNow()
@@ -751,7 +810,7 @@ local function fetchRemoteConfig(force: boolean): (boolean, boolean)
 	local rawCfgUrl = trimStr(CONFIG.ConfigRawUrl)
 	if rawCfgUrl == "" then return false, false end
 
-	local now = clock()
+	local now = os.clock()
 	if not force and (now - lastConfigFetchAt) < CONFIG.ConfigMinRefreshIntervalSec then
 		return false, false
 	end
@@ -760,7 +819,7 @@ local function fetchRemoteConfig(force: boolean): (boolean, boolean)
 	local reqUrl = rawCfgUrl
 	if CONFIG.ConfigCacheBust then
 		local sep = reqUrl:find("?", 1, true) and "&" or "?"
-		reqUrl = reqUrl .. sep .. "cb=" .. tostring(floor(os.time())) .. "_" .. tostring(math.random(1000, 9999))
+		reqUrl = reqUrl .. sep .. "cb=" .. tostring(math.floor(os.time())) .. "_" .. tostring(math.random(1000, 9999))
 	end
 
 	local ok, res = pcall(REQ_FUNC, {
@@ -790,31 +849,48 @@ local function fetchRemoteConfig(force: boolean): (boolean, boolean)
 	if newKernelUrl then CONFIG.KernelModuleUrl = newKernelUrl end
 
 	local hb = tonumber(data.heartbeatSec or data.HeartbeatSec)
-	if hb then CONFIG.HeartbeatSec = clamp(hb, 2, 25) end
+	if hb then CONFIG.HeartbeatSec = math.clamp(hb, 2, 25) end
 	local rd = tonumber(data.retryDelaySec or data.RetryDelaySec)
 	if rd then
-		CONFIG.RetryDelaySec = clamp(rd, 2, 60)
-		CONFIG.ConfigMinRefreshIntervalSec = max(1, CONFIG.RetryDelaySec - 1)
+		CONFIG.RetryDelaySec = math.clamp(rd, 2, 60)
+		CONFIG.ConfigMinRefreshIntervalSec = math.max(1, CONFIG.RetryDelaySec - 1)
+	end
+	local tMode = trimStr(data.takeoverMode or data.TakeoverMode):lower()
+	if tMode == "full_core" or tMode == "fps_governed" then
+		CONFIG.TakeoverMode = tMode
+	end
+	local fcSlice = tonumber(data.fullCoreSliceSec or data.FullCoreSliceSec)
+	if fcSlice then
+		fullCoreSliceSec = math.clamp(fcSlice, CONFIG.FullCoreMinSliceSec, CONFIG.FullCoreMaxSliceSec)
+	end
+	local sweepSec = tonumber(data.benchCoreSweepSec or data.BenchCoreSweepSec)
+	if sweepSec then
+		CONFIG.BenchCoreSweepSec = math.clamp(sweepSec, 0.25, 300.0)
+	end
+	if type(data.disable3DRendering) == "boolean" then
+		CONFIG.Disable3DRendering = data.disable3DRendering
+	elseif type(data.Disable3DRendering) == "boolean" then
+		CONFIG.Disable3DRendering = data.Disable3DRendering
 	end
 	local pFps = tonumber(data.pauseBelowFps or data.PauseBelowFps)
-	if pFps then CONFIG.PauseBelowFps = clamp(pFps, 1, 30) end
+	if pFps then CONFIG.PauseBelowFps = math.clamp(pFps, 1, 30) end
 	local rFps = tonumber(data.resumeAtFps or data.ResumeAtFps)
-	if rFps then CONFIG.ResumeAtFps = clamp(rFps, CONFIG.PauseBelowFps + 1, 60) end
+	if rFps then CONFIG.ResumeAtFps = math.clamp(rFps, CONFIG.PauseBelowFps + 1, 60) end
 	local tFps = tonumber(data.targetFps or data.TargetFps or data.boostAboveFps or data.BoostAboveFps)
-	if tFps then CONFIG.TargetFps = clamp(tFps, 20, 120) end
+	if tFps then CONFIG.TargetFps = math.clamp(tFps, 20, 120) end
 	local maxSlice = tonumber(data.maxSliceSec or data.MaxSliceSec)
 	if maxSlice then
-		CONFIG.MaxSliceSec = clamp(maxSlice, 0.0005, 0.032)
-		CONFIG.MinSliceSec = min(CONFIG.MinSliceSec, CONFIG.MaxSliceSec)
+		CONFIG.MaxSliceSec = math.clamp(maxSlice, 0.0005, 0.032)
+		CONFIG.MinSliceSec = math.min(CONFIG.MinSliceSec, CONFIG.MaxSliceSec)
 	end
 	local minSlice = tonumber(data.minSliceSec or data.MinSliceSec)
-	if minSlice then CONFIG.MinSliceSec = clamp(minSlice, 0.0003, CONFIG.MaxSliceSec) end
+	if minSlice then CONFIG.MinSliceSec = math.clamp(minSlice, 0.0003, CONFIG.MaxSliceSec) end
 	local rampInt = tonumber(data.rampIntervalSec or data.RampIntervalSec)
-	if rampInt then CONFIG.RampIntervalSec = clamp(rampInt, 0.25, 5.0) end
+	if rampInt then CONFIG.RampIntervalSec = math.clamp(rampInt, 0.25, 5.0) end
 	local minC = tonumber(data.minCores or data.MinCores)
-	if minC then CONFIG.MinCores = clamp(floor(minC), 1, 4) end
+	if minC then CONFIG.MinCores = math.clamp(math.floor(minC), 1, 6) end
 	local maxC = tonumber(data.maxCores or data.MaxCores)
-	if maxC then CONFIG.MaxCores = clamp(floor(maxC), CONFIG.MinCores, 4) end
+	if maxC then CONFIG.MaxCores = math.clamp(math.floor(maxC), CONFIG.MinCores, 6) end
 	if type(data.debug) == "boolean" then CONFIG.Debug = data.debug elseif type(data.Debug) == "boolean" then CONFIG.Debug = data.Debug end
 
 	applyConfigRecalibration()
@@ -831,7 +907,7 @@ local nonceCounter = 0
 
 local function makeNonce(): string
 	nonceCounter = nonceCounter + 1
-	return tostring(myRunId) .. "_" .. tostring(math.random(100000, 999999)) .. "_" .. tostring(nonceCounter) .. "_" .. tostring(floor(clock() * 1000) % 100000)
+	return tostring(myRunId) .. "_" .. tostring(math.random(100000, 999999)) .. "_" .. tostring(nonceCounter) .. "_" .. tostring(math.floor(os.clock() * 1000) % 100000)
 end
 
 local function syncBridgeClock(): boolean
@@ -846,8 +922,8 @@ local function syncBridgeClock(): boolean
 	if bodyTrim == "" or bodyTrim:sub(1, 1) == "<" then return false end
 	local decOk, data = pcall(function() return HttpService:JSONDecode(bodyTrim) end)
 	if decOk and type(data) == "table" and data.ok and type(data.serverTime) == "number" then
-		clockOffset = floor(data.serverTime) - floor(os.time())
-		lastClockSyncAt = clock()
+		clockOffset = math.floor(data.serverTime) - math.floor(os.time())
+		lastClockSyncAt = os.clock()
 		return true
 	end
 	return false
@@ -864,7 +940,7 @@ local function httpCall(method: string, endpoint: string, bodyTable: any): (bool
 
 	local signPath = endpoint:match("^([^?]+)") or endpoint
 	local function sendOnce()
-		local tsStr = tostring(floor(os.time()) + clockOffset)
+		local tsStr = tostring(math.floor(os.time()) + clockOffset)
 		local nonce = makeNonce()
 		local payloadToSign = method .. "\n" .. signPath .. "\n" .. tsStr .. "\n" .. nonce .. "\n" .. bodyStr
 		local sigHex = hmacSha256Hex(CONFIG.BridgeKey, payloadToSign)
@@ -910,37 +986,60 @@ local function reportStartupOnce(connectedOk: boolean)
 end
 
 -- ============================================================================
--- Parallel Actor Boot + VSync-Immune Sweep + 3-vs-4 Concurrency Probe
+-- Delta Actor Discovery (getactors + getallactors)
+-- ============================================================================
+local function collectCandidateActors(): { any }
+	local out: { any } = {}
+	local seen: { [any]: boolean } = {}
+	local function addList(list: any)
+		if type(list) ~= "table" then return end
+		for _, act in ipairs(list) do
+			if act ~= nil and not seen[act] then
+				seen[act] = true
+				table.insert(out, act)
+			end
+		end
+	end
+	if type(getactors) == "function" then
+		local ok, res = pcall(getactors)
+		if ok then addList(res) end
+	end
+	if #out < CONFIG.MaxCores and type(getallactors) == "function" then
+		local okAll, resAll = pcall(getallactors)
+		if okAll then addList(resAll) end
+	end
+	return out
+end
+
+-- ============================================================================
+-- Parallel Actor Boot + Big-Core Sweep (2 -> 3 -> 4..6) + VSync-Immune Probe
 -- ============================================================================
 local sharedKey = "DS_TIDE_SHARED_" .. tostring(myRunId)
 local commEvents: { any } = {}
 
 local function bootAndSweepActors(
 	kernelSource: string,
-	availableActors: number,
+	actors: { any },
 	secPerStep: number,
 	secPerSalsa: number,
 	selectedKernel: string,
 	exactWeight: number,
 	singleCoreHps: number,
-	effTargetFps: number,
-	calMaxSliceSec: number,
 	maxBatchSteps: number,
-	prevProfile: { [string]: any }?
+	savedOptimalCores: number?,
+	skipSweep: boolean
 ): (boolean, any, { string }, { RBXScriptConnection }, number, number, { any }, number)
-	if availableActors <= 0 or type(getactors) ~= "function" or type(run_on_actor) ~= "function" or type(create_comm_channel) ~= "function" then
+	if #actors <= 0 or type(run_on_actor) ~= "function" or type(create_comm_channel) ~= "function" then
 		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
 	end
 	local okReg, SharedTableRegistry = pcall(game.GetService, game, "SharedTableRegistry")
 	if type(SharedTable) ~= "table" or not okReg or not SharedTableRegistry then
 		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
 	end
-	local okActors, actors = pcall(getactors)
-	if not okActors or type(actors) ~= "table" or #actors == 0 then
-		return false, nil, {}, {}, 1, singleCoreHps, {}, 1
-	end
 
-	local maxTryCores = clamp(CONFIG.MaxCores, CONFIG.MinCores, min(4, #actors))
+	local maxTryCores = skipSweep and math.clamp(savedOptimalCores or 1, CONFIG.MinCores, math.min(CONFIG.MaxCores, #actors))
+		or math.clamp(CONFIG.MaxCores, CONFIG.MinCores, math.min(6, #actors))
+
 	local initTable: { [string]: any } = {
 		runId = myRunId,
 		ctrlEpoch = 1,
@@ -966,16 +1065,16 @@ local function bootAndSweepActors(
 		benchMode = 0,
 		benchGen = 0,
 		benchActiveW = 1,
-		benchSliceSec = 0.0045,
+		benchSliceSec = CONFIG.BenchCoreSliceSec,
 	}
-	for k = 1, 4 do
+	for k = 1, 6 do
 		local ks = tostring(k)
 		initTable["h_" .. ks] = 0
 		initTable["s_" .. ks] = 0
 		initTable["bs_" .. ks] = 0
 		initTable["bt_" .. ks] = 0
 	end
-	local maxCandidates = min(#actors, 16)
+	local maxCandidates = math.min(#actors, 16)
 	for i = 1, maxCandidates do
 		initTable["slot_" .. tostring(i)] = 0
 	end
@@ -1013,7 +1112,7 @@ local function bootAndSweepActors(
 						if sk ~= "" and not slotByKey[sk] then
 							slotByKey[sk] = #readySlots + 1
 							table.insert(readySlots, sk)
-							if #readySlots >= maxTryCores and readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
+							if #readySlots >= targetReady and readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
 								local co = readyWaitCo; readyWaitCo = nil; task.spawn(co)
 							end
 						end
@@ -1062,7 +1161,7 @@ local function bootAndSweepActors(
 
 	if #readySlots < maxTryCores then
 		readyWaitCo = coroutine.running()
-		local tOut = task.delay(0.35, function()
+		local tOut = task.delay(0.45, function()
 			if readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
 				local co = readyWaitCo; readyWaitCo = nil; task.spawn(co)
 			end
@@ -1075,7 +1174,7 @@ local function bootAndSweepActors(
 	while #readySlots < maxTryCores and actorIdx <= maxCandidates and isActive() do
 		if launchNextBatch(maxTryCores) == 0 then break end
 		readyWaitCo = coroutine.running()
-		local tOut = task.delay(0.25, function()
+		local tOut = task.delay(0.30, function()
 			if readyWaitCo and coroutine.status(readyWaitCo) == "suspended" then
 				local co = readyWaitCo; readyWaitCo = nil; task.spawn(co)
 			end
@@ -1085,7 +1184,7 @@ local function bootAndSweepActors(
 		pcall(task.cancel, tOut)
 	end
 
-	local readyCount = min(#readySlots, maxTryCores)
+	local readyCount = math.min(#readySlots, maxTryCores)
 	if readyCount <= 0 then
 		st.active = 0; st.runId = -1
 		for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
@@ -1096,24 +1195,32 @@ local function bootAndSweepActors(
 		st[sk] = (idx <= readyCount) and idx or -1
 	end
 
+	if skipSweep then
+		local optimalCores = readyCount
+		st.activeWorkers = optimalCores
+		SharedTable.increment(st, "ctrlEpoch", 1)
+		return true, st, readySlots, conns, optimalCores, singleCoreHps * optimalCores * 0.92, {}, optimalCores
+	end
+
 	local sweepResults: { any } = {}
 	local optimalCores = 1
 	local bestHps = singleCoreHps
 	local detectedConcurrency = readyCount
 
 	if isActive() then
-		local testSliceSec = clamp(CONFIG.BenchPerFrameBudgetSec * 0.85, 0.0025, 0.0055)
+		local testSliceSec = math.clamp(CONFIG.BenchCoreSliceSec, 0.015, 0.060)
 		st.benchSliceSec = testSliceSec
 
-		-- Warm-up frames for Actor 2MB buffer fault-in
+		-- Warm-up frames for Actor 2.19 MiB buffer fault-in
 		st.benchGen = 1
 		st.benchActiveW = readyCount
 		st.benchMode = 1
 		RunService.Heartbeat:Wait()
 		RunService.Heartbeat:Wait()
 
-		local cpuHps1 = 0
-		for k = 1, readyCount do
+		local cpuHps1 = singleCoreHps
+		local startTier = (readyCount >= 2) and 1 or 1
+		for k = startTier, readyCount do
 			if not isActive() then break end
 			for i = 1, readyCount do
 				local is = tostring(i)
@@ -1124,19 +1231,19 @@ local function bootAndSweepActors(
 			st.benchActiveW = k
 			st.benchMode = 1
 
-			local sweepStart = clock()
+			local sweepStart = os.clock()
 			local sweepFrames = 0
 			local worstDt = 0
 			local prevT = sweepStart
-			while isActive() and (sweepFrames < 3 or (clock() - sweepStart) < CONFIG.BenchCoreSweepSec) and sweepFrames < 8 do
+			while isActive() and (sweepFrames < 4 or (os.clock() - sweepStart) < CONFIG.BenchCoreSweepSec) do
 				RunService.Heartbeat:Wait()
-				local nowF = clock()
+				local nowF = os.clock()
 				local fdt = nowF - prevT
 				prevT = nowF
 				if fdt > worstDt then worstDt = fdt end
 				sweepFrames = sweepFrames + 1
 			end
-			local wallElapsed = max(clock() - sweepStart, 1e-4)
+			local wallElapsed = math.max(os.clock() - sweepStart, 1e-4)
 			st.benchMode = 0
 
 			local totalSteps = 0
@@ -1147,44 +1254,52 @@ local function bootAndSweepActors(
 				sumCpuSec = sumCpuSec + (tonumber(st["bt_" .. is]) or 0)
 			end
 
-			local avgActorCpuSec = max(sumCpuSec / k, testSliceSec * sweepFrames)
-			local targetDuty = clamp(calMaxSliceSec * effTargetFps, 0.15, 0.92)
-			-- VSync-immune CPU-normalized throughput across k cores
-			local cpuNormBurstHps = (totalSteps / exactWeight) / max(avgActorCpuSec, 1e-4)
-			local projectedHps = cpuNormBurstHps * targetDuty
+			local avgActorCpuSec = math.max(sumCpuSec / k, testSliceSec * sweepFrames)
+			local fullCoreDuty = 0.975
+			local cpuNormBurstHps = (totalSteps / exactWeight) / math.max(avgActorCpuSec, 1e-4)
+			local projectedHps = cpuNormBurstHps * fullCoreDuty
 			local sweepWallHps = (totalSteps / exactWeight) / wallElapsed
 
-			if k == 1 then cpuHps1 = max(cpuNormBurstHps, 1e-6) end
-			local scaling = cpuNormBurstHps / max(cpuHps1, 1e-6)
+			if k == 1 then cpuHps1 = math.max(cpuNormBurstHps, 1e-6) end
+			local scaling = cpuNormBurstHps / math.max(cpuHps1, 1e-6)
 			local avgFpsK = sweepFrames / wallElapsed
 
 			table.insert(sweepResults, {
 				cores = k,
-				totalHps = floor(sweepWallHps * 1000 + 0.5) / 1000,
-				projectedHps = floor(projectedHps * 1000 + 0.5) / 1000,
-				scalingFactor = floor(scaling * 100 + 0.5) / 100,
-				avgFps = floor(avgFpsK * 10 + 0.5) / 10,
-				worstDtMs = floor(worstDt * 10000 + 0.5) / 10,
+				totalHps = math.floor(sweepWallHps * 1000 + 0.5) / 1000,
+				projectedHps = math.floor(projectedHps * 1000 + 0.5) / 1000,
+				scalingFactor = math.floor(scaling * 100 + 0.5) / 100,
+				avgFps = math.floor(avgFpsK * 10 + 0.5) / 10,
+				worstDtMs = math.floor(worstDt * 10000 + 0.5) / 10,
 			})
-			debugLog(format("Sweep %dC: proj=%.2f H/s (%.2fx) wall=%.2f H/s avgFps=%.1f", k, projectedHps, scaling, sweepWallHps, avgFpsK))
+			debugLog(string.format("Sweep %dC: proj=%.2f H/s (%.2fx) wall=%.2f H/s avgFps=%.1f", k, projectedHps, scaling, sweepWallHps, avgFpsK))
+
+			-- Early stop if adding this tier drops throughput due to L3/SLC cache thrashing or Efficiency core drag
+			if k >= 3 and #sweepResults >= 2 then
+				local prevProj = sweepResults[#sweepResults - 1].projectedHps
+				if projectedHps < (prevProj * 0.98) then
+					debugLog(string.format("Sweep peak detected at %dC (%.2f < %.2f); stopping before Efficiency cores", sweepResults[#sweepResults - 1].cores, projectedHps, prevProj))
+					break
+				end
+			end
 		end
 		st.benchMode = 0
 
 		if #sweepResults > 0 then
 			local bestProjHps = sweepResults[1].projectedHps
 			optimalCores = 1
-			local minSweepFps = max(16.0, effTargetFps * 0.72)
 			for idx = 2, #sweepResults do
 				local r = sweepResults[idx]
-				if r.projectedHps > (bestProjHps * 1.02) and r.avgFps >= minSweepFps then
+				-- Require real throughput gain (>= +3%) and avoid sub-linear LITTLE-core collapse
+				if r.projectedHps > (bestProjHps * 1.03) and r.scalingFactor >= (r.cores * 0.55) then
 					bestProjHps = r.projectedHps
 					optimalCores = r.cores
 				end
 			end
 
-			-- 2-frame saturation probe for 3-worker-thread cap on live Roblox clients (prevents 2-wave 4-Actor trap!)
-			if optimalCores >= 4 and readyCount >= 4 and isActive() then
-				local probeSlice = clamp(calMaxSliceSec * 0.60, 0.0095, 0.0115)
+			-- VSync-immune saturation probe (36ms slices) detects 2/3/4/5-worker thread-pool cap (prevents 2-wave trap)
+			if optimalCores >= 3 and readyCount >= 3 and isActive() then
+				local probeSlice = 0.036
 				st.benchSliceSec = probeSlice
 
 				local function probeWaveTime(kTest: number): number
@@ -1192,41 +1307,35 @@ local function bootAndSweepActors(
 					st.benchGen = 90 + kTest
 					st.benchActiveW = kTest
 					st.benchMode = 1
-					local t0 = clock()
+					local t0 = os.clock()
 					RunService.Heartbeat:Wait()
 					RunService.Heartbeat:Wait()
-					local wall = clock() - t0
+					RunService.Heartbeat:Wait()
+					local wall = os.clock() - t0
 					st.benchMode = 0
-					return wall / 2
+					return wall / 3
 				end
 
-				local frameDt3 = probeWaveTime(3)
-				local frameDt4 = probeWaveTime(4)
-				if frameDt4 >= (frameDt3 * 1.50) and frameDt4 >= (probeSlice * 1.80) then
-					detectedConcurrency = 3
-					optimalCores = 3
-					debugLog(format("3-worker concurrency cap detected (3C=%.1fms vs 4C=%.1fms @ %.1fms slice) -> locked 3C", frameDt3 * 1000, frameDt4 * 1000, probeSlice * 1000))
-				else
-					detectedConcurrency = 4
-				end
-			end
-
-			if prevProfile and type(prevProfile.runtimeFeedback) == "table" and optimalCores >= 4 then
-				local prevTherm = tonumber(prevProfile.runtimeFeedback.thermalDownscaleCount) or 0
-				if prevTherm >= 3 and #sweepResults >= 3 then
-					local r3 = sweepResults[3]
-					if r3.projectedHps >= (bestProjHps * 0.90) then
-						optimalCores = 3
+				local baseDt = probeWaveTime(2)
+				detectedConcurrency = optimalCores
+				for kTest = 3, optimalCores do
+					local testDt = probeWaveTime(kTest)
+					if testDt >= (baseDt * 1.48) and testDt >= (probeSlice * 1.75) then
+						detectedConcurrency = kTest - 1
+						optimalCores = kTest - 1
+						debugLog(string.format("Concurrency cap detected (%dC=%.1fms vs %dC=%.1fms) -> locked %dC", kTest - 1, baseDt * 1000, kTest, testDt * 1000, optimalCores))
+						break
 					end
 				end
 			end
 
 			local sel = sweepResults[optimalCores]
-			if sel then bestHps = max(sel.projectedHps, sel.totalHps) end
+			if sel then bestHps = math.max(sel.projectedHps, sel.totalHps) end
 		end
 
-		if optimalCores < readyCount then
-			for idx = optimalCores + 1, readyCount do
+		-- Deallocate surplus actors immediately so RAM & L3 cache only hold optimalCores * 2.19 MiB
+		if optimalCores < #readySlots then
+			for idx = optimalCores + 1, #readySlots do
 				local sk = readySlots[idx]
 				if sk then
 					st[sk] = -1
@@ -1245,19 +1354,20 @@ local function bootAndSweepActors(
 end
 
 local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: any)
-	local benchStartWall = clock()
+	local benchStartWall = os.clock()
 	local prevProfile = loadSavedPerfProfile()
+	local kernelSig = sha256Hex(kernelSource):sub(1, 16)
 
-	-- 1) Sample ~8 baseline RenderStepped frames
+	-- 1) Sample baseline frame timing
 	local dts: { number } = {}
 	local sampleDone = false
 	local sampleCo = coroutine.running()
 	local sampleConn: RBXScriptConnection? = nil
-	local startSampleAt = clock()
+	local startSampleAt = os.clock()
 
 	sampleConn = RunService.RenderStepped:Connect(function(dt: number)
-		if isActive() then table.insert(dts, clamp(dt, 0.001, 1.0)) end
-		if (not isActive()) or #dts >= 8 or ((clock() - startSampleAt) >= 0.28 and #dts >= 3) then
+		if isActive() then table.insert(dts, math.clamp(dt, 0.001, 1.0)) end
+		if (not isActive()) or #dts >= 8 or ((os.clock() - startSampleAt) >= 0.28 and #dts >= 3) then
 			if sampleConn then sampleConn:Disconnect(); sampleConn = nil end
 			if not sampleDone then
 				sampleDone = true
@@ -1279,15 +1389,15 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	local medianDt, p95Dt, maxDt = 0.01667, 0.01667, 0.01667
 	if #dts > 0 then
 		table.sort(dts)
-		medianDt = dts[max(1, floor((#dts + 1) / 2))]
-		p95Dt = dts[max(1, min(#dts, ceil(#dts * 0.90)))]
+		medianDt = dts[math.max(1, math.floor((#dts + 1) / 2))]
+		p95Dt = dts[math.max(1, math.min(#dts, math.ceil(#dts * 0.90)))]
 		maxDt = dts[#dts]
 	end
-	local baselineFps = 1.0 / clamp(medianDt, 0.001, 1.0)
-	local jitter = maxDt / max(medianDt, 0.001)
-	local engineFrameSec = clamp(medianDt * 0.22, 0.0015, 0.0140)
+	local baselineFps = 1.0 / math.clamp(medianDt, 0.001, 1.0)
+	local jitter = maxDt / math.max(medianDt, 0.001)
+	local engineFrameSec = math.clamp(medianDt * 0.22, 0.0015, 0.0140)
 	if medianDt > 0.020 then
-		engineFrameSec = clamp(medianDt * 0.42, 0.0035, 0.0180)
+		engineFrameSec = math.clamp(medianDt * 0.42, 0.0035, 0.0180)
 	end
 
 	baselineFpsGlobal = baselineFps
@@ -1295,80 +1405,146 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	currentFps = baselineFps
 	emaDt = medianDt
 	effectiveTargetFps = computeEffectiveTargetFps(baselineFps)
-	CONFIG.TargetDeadbandLowFps = max(CONFIG.ResumeAtFps + 1, effectiveTargetFps - 0.8)
+	CONFIG.TargetDeadbandLowFps = math.max(CONFIG.ResumeAtFps + 1, effectiveTargetFps - 0.8)
 	CONFIG.BoostAboveFps = effectiveTargetFps
 	calibratedMaxSliceSec = computeCalibratedCeiling(baselineFps, engineFrameSec, effectiveTargetFps)
 
-	-- 2) Run Module 1 Kernel A/B + KAT Benchmark
-	local kRes = kernelMod.benchmarkKernels(RunService, isActive, CONFIG.BenchPerFrameBudgetSec)
+	local actors = collectCandidateActors()
+	local availableActors = #actors
 
-	-- 3) Parallel Actor Sweep + 3-vs-4 Concurrency Probe
-	local availableActors = 0
-	if type(getactors) == "function" and type(run_on_actor) == "function" and type(create_comm_channel) == "function" and type(SharedTable) == "table" then
-		local okReg, reg = pcall(game.GetService, game, "SharedTableRegistry")
-		if okReg and reg then
-			local okActors, actors = pcall(getactors)
-			if okActors and type(actors) == "table" then availableActors = #actors end
+	-- Check if a valid pre-HTTP benchmark profile already exists on client JSON (zero job assigned yet)
+	local cacheValid = (not CONFIG.ForceRebenchmark)
+		and prevProfile ~= nil
+		and prevProfile.schemaVersion == 4
+		and prevProfile.deviceId == deviceId
+		and type(prevProfile.vmProfile) == "table"
+		and prevProfile.vmProfile.kernelSig == kernelSig
+		and prevProfile.vmProfile.katPassed == true
+		and type(prevProfile.singleCore) == "table"
+		and (tonumber(prevProfile.singleCore.hps) or 0) > 0
+		and type(prevProfile.selected) == "table"
+		and (tonumber(prevProfile.selected.optimalCores) or 0) >= CONFIG.MinCores
+
+	local kRes: any
+	local recCores = 1
+	local peakHps = 0
+	local coreSweep: { any } = {}
+	local detectedConcurrency = 1
+	local hasActors = false
+	local st: any = nil
+	local readySlots: { string } = {}
+	local actorConns: { RBXScriptConnection } = {}
+
+	if cacheValid and prevProfile then
+		local sc = prevProfile.singleCore
+		local sel = prevProfile.selected
+		local vp = prevProfile.vmProfile
+		local savedCores = math.clamp(math.floor(tonumber(sel.optimalCores) or 1), CONFIG.MinCores, CONFIG.MaxCores)
+		local savedHps = tonumber(sc.hps) or 1.0
+		local stepW = tonumber(sc.exactStepWeight) or kernelMod.DEFAULT_YP_TIDE_WEIGHT
+		kRes = {
+			secPerShaBlock = (tonumber(sc.secPerShaUs) or 20) / 1e6,
+			secPerSalsa = (tonumber(sc.secPerSalsaUs) or 8) / 1e6,
+			secPerPhase3 = (tonumber(sc.secPerPhase3Us) or 150) / 1e6,
+			secPerPhase4 = (tonumber(sc.secPerPhase4Us) or 150) / 1e6,
+			secPerStep = (tonumber(sc.secPerStepUs) or 150) / 1e6,
+			exactStepWeight = stepW,
+			singleCoreHps = savedHps,
+			selectedKernel = tostring(vp.selectedKernel or "looped"),
+			katPassed = true,
+			nativeLikely = (vp.nativeLikely == true),
+			maxBatchSteps = math.clamp(tonumber(sel.maxBatchSteps) or 1024, 128, 2048),
+			buffers = nil,
+		}
+
+		hasActors, st, readySlots, actorConns, recCores, peakHps, coreSweep, detectedConcurrency = bootAndSweepActors(
+			kernelSource,
+			actors,
+			kRes.secPerStep,
+			kRes.secPerSalsa,
+			kRes.selectedKernel,
+			kRes.exactStepWeight,
+			kRes.singleCoreHps,
+			kRes.maxBatchSteps,
+			savedCores,
+			true
+		)
+		if not hasActors then
+			recCores = 1
+			peakHps = savedHps
+		else
+			peakHps = math.max(tonumber(sel.measuredPeakHps) or peakHps, savedHps)
+			coreSweep = (type(prevProfile.coreSweep) == "table") and prevProfile.coreSweep or {}
+			detectedConcurrency = tonumber(vp.detectedConcurrency) or recCores
 		end
+		debugLog(string.format("Loaded saved JSON benchmark profile: %dC kernel=%s 1C=%.2fH/s peak=%.2fH/s", recCores, kRes.selectedKernel, savedHps, peakHps))
+	else
+		-- 2) Run Module 1 Single-Core Kernel A/B + KAT Benchmark
+		local benchFn = kernelMod.benchmarkSingleCore or kernelMod.benchmarkKernels
+		kRes = benchFn(RunService, CONFIG.BenchPerFrameBudgetSec, isActive, CONFIG.BenchKatBudgetSec)
+
+		-- 3) Run Multi-Core Big-Core Sweep (2 -> 3 -> 4..6) + VSync-Immune Concurrency Probe
+		hasActors, st, readySlots, actorConns, recCores, peakHps, coreSweep, detectedConcurrency = bootAndSweepActors(
+			kernelSource,
+			actors,
+			kRes.secPerStep,
+			kRes.secPerSalsa,
+			kRes.selectedKernel,
+			kRes.exactStepWeight,
+			kRes.singleCoreHps,
+			kRes.maxBatchSteps,
+			nil,
+			false
+		)
 	end
 
-	local hasActors, st, readySlots, actorConns, recCores, peakHps, coreSweep, detectedConcurrency = bootAndSweepActors(
-		kernelSource,
-		availableActors,
-		kRes.secPerStep,
-		kRes.secPerSalsa,
-		kRes.selectedKernel,
-		kRes.exactStepWeight,
-		kRes.singleCoreHps,
-		effectiveTargetFps,
-		calibratedMaxSliceSec,
-		kRes.maxBatchSteps,
-		prevProfile
-	)
+	-- 4) Use benchmark data to configure buffers, CPU slices, and RAM parameters prioritizing hash rate
+	fullCoreSliceSec = math.clamp(1.0 / math.max(kRes.singleCoreHps, 0.5), CONFIG.FullCoreMinSliceSec, CONFIG.FullCoreMaxSliceSec)
 
-	-- 4) Calibrate initial slice & chunk size
 	local learnedSoftMs = (prevProfile and type(prevProfile.runtimeFeedback) == "table")
 		and tonumber(prevProfile.runtimeFeedback.learnedSoftCeilingMs) or nil
 
-	local startSlice = clamp(calibratedMaxSliceSec * 0.58, CONFIG.MinSliceSec * 2.0, calibratedMaxSliceSec)
+	local startSlice = math.clamp(calibratedMaxSliceSec * 0.58, CONFIG.MinSliceSec * 2.0, calibratedMaxSliceSec)
 	if learnedSoftMs and learnedSoftMs >= 1.2 then
-		startSlice = clamp((learnedSoftMs / 1000) * 0.88, CONFIG.MinSliceSec, calibratedMaxSliceSec)
+		startSlice = math.clamp((learnedSoftMs / 1000) * 0.88, CONFIG.MinSliceSec, calibratedMaxSliceSec)
 	elseif baselineFps >= 52 and jitter < 2.2 then
-		startSlice = clamp(calibratedMaxSliceSec * 0.65, CONFIG.MinSliceSec * 2.5, calibratedMaxSliceSec)
+		startSlice = math.clamp(calibratedMaxSliceSec * 0.65, CONFIG.MinSliceSec * 2.5, calibratedMaxSliceSec)
 	elseif baselineFps < 20 then
 		startSlice = CONFIG.LowFpsSliceSec
 	end
 	adaptiveSliceSec = startSlice
-	fastWarmupUntil = clock() + 12.0
+	fastWarmupUntil = os.clock() + 12.0
 
-	local nonceChunkSize = clamp(round(max(8, peakHps * 2.5)), 8, 256)
+	local nonceChunkSize = math.clamp(math.round(math.max(16, peakHps * 2.5)), 16, 512)
 	if hasActors and st then
 		st.chunkSize = nonceChunkSize
 		st.maxBatchSteps = kRes.maxBatchSteps
 		SharedTable.increment(st, "jobEpoch", 1)
 		SharedTable.increment(st, "ctrlEpoch", 1)
-		kRes.reusableBuffers = nil -- Free main-thread 2MB buffers
+		kRes.buffers = nil -- Free main-thread 2.19 MiB buffer immediately when Actors own workers
 	end
 
 	local prevFeedback = (prevProfile and type(prevProfile.runtimeFeedback) == "table") and prevProfile.runtimeFeedback or {}
 	local prevPeakSustained = tonumber(prevFeedback.peakSustainedHps) or 0
-	local benchDurationMs = floor((clock() - benchStartWall) * 10000 + 0.5) / 10
+	local benchDurationMs = math.floor((os.clock() - benchStartWall) * 10000 + 0.5) / 10
+	local allocatedRamMb = math.floor((hasActors and recCores or 1) * 2.19 * 100 + 0.5) / 100
 
 	local profileJson = {
-		schemaVersion = 3,
+		schemaVersion = 4,
 		deviceId = deviceId,
 		deviceType = deviceType,
 		updatedAt = os.time(),
 		benchDurationMs = benchDurationMs,
 		baseline = {
-			baselineFps = floor(baselineFps * 10 + 0.5) / 10,
-			medianDtMs = floor(medianDt * 10000 + 0.5) / 10,
-			p95DtMs = floor(p95Dt * 10000 + 0.5) / 10,
-			jitter = floor(jitter * 100 + 0.5) / 100,
-			engineFrameMs = floor(engineFrameSec * 10000 + 0.5) / 10,
+			baselineFps = math.floor(baselineFps * 10 + 0.5) / 10,
+			medianDtMs = math.floor(medianDt * 10000 + 0.5) / 10,
+			p95DtMs = math.floor(p95Dt * 10000 + 0.5) / 10,
+			jitter = math.floor(jitter * 100 + 0.5) / 100,
+			engineFrameMs = math.floor(engineFrameSec * 10000 + 0.5) / 10,
 			effectiveTargetFps = effectiveTargetFps,
 		},
 		vmProfile = {
+			kernelSig = kernelSig,
 			nativeLikely = kRes.nativeLikely,
 			selectedKernel = kRes.selectedKernel,
 			katPassed = kRes.katPassed,
@@ -1377,26 +1553,28 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 			detectedConcurrency = detectedConcurrency,
 		},
 		singleCore = {
-			secPerShaUs = floor(kRes.secPerShaBlock * 1e7 + 0.5) / 10,
-			secPerSalsaUs = floor(kRes.secPerSalsa * 1e7 + 0.5) / 10,
-			secPerPhase3Us = floor(kRes.secPerPhase3 * 1e7 + 0.5) / 10,
-			secPerPhase4Us = floor(kRes.secPerPhase4 * 1e7 + 0.5) / 10,
-			secPerStepUs = floor(kRes.secPerStep * 1e7 + 0.5) / 10,
-			exactStepWeight = floor(kRes.exactStepWeight * 10 + 0.5) / 10,
-			hps = floor(kRes.singleCoreHps * 1000 + 0.5) / 1000,
+			secPerShaUs = math.floor(kRes.secPerShaBlock * 1e7 + 0.5) / 10,
+			secPerSalsaUs = math.floor(kRes.secPerSalsa * 1e7 + 0.5) / 10,
+			secPerPhase3Us = math.floor(kRes.secPerPhase3 * 1e7 + 0.5) / 10,
+			secPerPhase4Us = math.floor(kRes.secPerPhase4 * 1e7 + 0.5) / 10,
+			secPerStepUs = math.floor(kRes.secPerStep * 1e7 + 0.5) / 10,
+			exactStepWeight = math.floor(kRes.exactStepWeight * 10 + 0.5) / 10,
+			hps = math.floor(kRes.singleCoreHps * 1000 + 0.5) / 1000,
 		},
 		coreSweep = coreSweep,
 		selected = {
+			takeoverMode = CONFIG.TakeoverMode,
 			optimalCores = hasActors and recCores or 1,
-			measuredPeakHps = floor(peakHps * 1000 + 0.5) / 1000,
-			startSliceMs = floor(startSlice * 10000 + 0.5) / 10,
-			maxSliceMs = floor(calibratedMaxSliceSec * 10000 + 0.5) / 10,
+			allocatedRamMb = allocatedRamMb,
+			bufferTailGuardBytes = 64,
+			measuredPeakHps = math.floor(peakHps * 1000 + 0.5) / 1000,
+			fullCoreSliceMs = math.floor(fullCoreSliceSec * 10000 + 0.5) / 10,
 			nonceChunkSize = nonceChunkSize,
 			maxBatchSteps = kRes.maxBatchSteps,
 		},
 		runtimeFeedback = {
 			lastSustainedHps = tonumber(prevFeedback.lastSustainedHps) or 0,
-			peakSustainedHps = max(prevPeakSustained, floor(peakHps * 1000 + 0.5) / 1000),
+			peakSustainedHps = math.max(prevPeakSustained, math.floor(peakHps * 1000 + 0.5) / 1000),
 			learnedSoftCeilingMs = learnedSoftMs or 0,
 			thermalDownscaleCount = tonumber(prevFeedback.thermalDownscaleCount) or 0,
 		},
@@ -1405,11 +1583,11 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	activePerfProfile = profileJson
 	savePerfProfileJson(profileJson)
 
-	debugLog(format(
-		"Bench (%s): fps=%.1f target=%.1f kernel=%s kat=%s 1C=%.2fH/s best=%dC(conc=%d,%.2fH/s) start=%.1fms max=%.1fms",
-		deviceType, baselineFps, effectiveTargetFps, kRes.selectedKernel, tostring(kRes.katPassed),
-		kRes.singleCoreHps, hasActors and recCores or 1, detectedConcurrency, peakHps,
-		startSlice * 1000, calibratedMaxSliceSec * 1000
+	debugLog(string.format(
+		"Bench (%s): mode=%s kernel=%s kat=%s 1C=%.2fH/s best=%dC(ram=%.2fMB,conc=%d,%.2fH/s) slice=%.0fms",
+		deviceType, CONFIG.TakeoverMode, kRes.selectedKernel, tostring(kRes.katPassed),
+		kRes.singleCoreHps, hasActors and recCores or 1, allocatedRamMb, detectedConcurrency, peakHps,
+		fullCoreSliceSec * 1000
 	))
 
 	return {
@@ -1479,12 +1657,12 @@ task.spawn(function()
 				if not quickRetryDone then
 					quickRetryDone = true
 				else
-					local waitGh = clamp(CONFIG.RetryDelaySec - (clock() - lastConfigFetchAt), 0.5, CONFIG.RetryDelaySec)
+					local waitGh = math.clamp(CONFIG.RetryDelaySec - (os.clock() - lastConfigFetchAt), 0.5, CONFIG.RetryDelaySec)
 					waitEventWithTimeout(netWakeEvent, waitGh)
 				end
 			end
 		else
-			if (clock() - lastClockSyncAt) > CONFIG.ClockResyncSec then
+			if (os.clock() - lastClockSyncAt) > CONFIG.ClockResyncSec then
 				syncBridgeClock()
 			end
 
@@ -1506,10 +1684,10 @@ task.spawn(function()
 			local bodyPayload: { [string]: any } = {
 				deviceId = deviceId,
 				type = deviceType,
-				fps = floor(currentFps * 10) / 10,
+				fps = math.floor(currentFps * 10) / 10,
 				budgetPct = budgetPct,
 				state = stateTag,
-				rateHps = floor(liveRateHps * 1000 + 0.5) / 1000,
+				rateHps = math.floor(liveRateHps * 1000 + 0.5) / 1000,
 				hashesDelta = hDelta,
 				hitsDelta = hitDelta,
 				jobVersion = currentJobVersion,
@@ -1558,7 +1736,7 @@ task.spawn(function()
 				if (#pendingShares > 0 or needLease) and poolOnline and not globalPaused then
 					-- Zero-wait drain for shares and lease prefetch
 				elseif not currentJob and poolOnline and not globalPaused then
-					waitEventWithTimeout(netWakeEvent, min(1.0, CONFIG.HeartbeatSec))
+					waitEventWithTimeout(netWakeEvent, math.min(1.0, CONFIG.HeartbeatSec))
 				else
 					waitEventWithTimeout(netWakeEvent, CONFIG.HeartbeatSec)
 				end
@@ -1571,6 +1749,8 @@ end)
 -- 2. Main Calibration & Mining Orchestrator
 -- ============================================================================
 task.spawn(function()
+	applyDeltaHardwareTuning()
+
 	local kernelSource, kernelMod = loadKernelModuleSource()
 	if not isActive() or not kernelSource or not kernelMod then
 		releaseBenchmarkGate()
@@ -1578,6 +1758,7 @@ task.spawn(function()
 		return
 	end
 
+	-- Strict rule: Benchmark BEFORE HTTP GET /job (only when no job assigned yet)
 	local profile = measureAndCalibrateBeforeHttp(kernelSource, kernelMod)
 	if not isActive() then
 		releaseBenchmarkGate()
@@ -1607,16 +1788,16 @@ task.spawn(function()
 
 	releaseBenchmarkGate()
 
-	local lastProfilePersistAt = clock()
+	local lastProfilePersistAt = os.clock()
 	local function maybePersistRuntimeFeedback(now: number)
 		if activePerfProfile and (now - lastProfilePersistAt) >= 45.0 then
 			lastProfilePersistAt = now
 			local rf = activePerfProfile.runtimeFeedback
 			if type(rf) == "table" then
-				local roundedLive = floor(liveRateHps * 1000 + 0.5) / 1000
+				local roundedLive = math.floor(liveRateHps * 1000 + 0.5) / 1000
 				rf.lastSustainedHps = roundedLive
-				rf.peakSustainedHps = max(tonumber(rf.peakSustainedHps) or 0, roundedLive)
-				rf.learnedSoftCeilingMs = floor((softCeilingSlice or adaptiveSliceSec) * 10000 + 0.5) / 10
+				rf.peakSustainedHps = math.max(tonumber(rf.peakSustainedHps) or 0, roundedLive)
+				rf.learnedSoftCeilingMs = math.floor((softCeilingSlice or adaptiveSliceSec) * 10000 + 0.5) / 10
 				rf.thermalDownscaleCount = thermalDownscaleCount
 				activePerfProfile.updatedAt = os.time()
 				savePerfProfileJson(activePerfProfile)
@@ -1625,9 +1806,9 @@ task.spawn(function()
 	end
 
 	if hasActors and st then
-		local lastPollAt = clock()
-		local lastSlotH = table.create(4, 0)
-		local lastSlotS = table.create(4, 0)
+		local lastPollAt = os.clock()
+		local lastSlotH = table.create(6, 0)
+		local lastSlotS = table.create(6, 0)
 		local lastHits = 0
 		local pushedJobVer = -1
 		local pushedLeaseId = -1
@@ -1680,9 +1861,9 @@ task.spawn(function()
 			if jobChanged then SharedTable.increment(st, "jobEpoch", 1) end
 			if ctrlChanged then SharedTable.increment(st, "ctrlEpoch", 1) end
 
-			local now = clock()
+			local now = os.clock()
 			local dtPoll = now - lastPollAt
-			if dtPoll >= 0.30 then
+			if dtPoll >= 0.24 then
 				local dHashes, dSteps = 0, 0
 				for k = 1, bootedWorkerCores do
 					local ks = tostring(k)
@@ -1692,7 +1873,7 @@ task.spawn(function()
 					if cs10 > lastSlotS[k] then dSteps = dSteps + ((cs10 - lastSlotS[k]) / 10); lastSlotS[k] = cs10 end
 				end
 				local curHits = tonumber(st.hits) or 0
-				local dHits = max(0, curHits - lastHits)
+				local dHits = math.max(0, curHits - lastHits)
 				lastHits = curHits; lastPollAt = now
 
 				pendingHashes = pendingHashes + dHashes
@@ -1712,7 +1893,7 @@ task.spawn(function()
 		return
 	end
 
-	-- Single-Core Native Engine Fallback
+	-- Single-Core Native Engine Fallback (Full 1-Core Takeover)
 	local engine = kernelMod.createEngine(
 		function(jobId: string, nonceHex: string, resultHex: string)
 			pendingHits = pendingHits + 1
@@ -1721,7 +1902,7 @@ task.spawn(function()
 				wakeNetwork()
 			end
 		end,
-		kRes.reusableBuffers,
+		kRes.buffers,
 		kRes.secPerStep,
 		kRes.secPerSalsa,
 		(kRes.selectedKernel == "unrolled"),
@@ -1731,7 +1912,7 @@ task.spawn(function()
 
 	local activeJobVer, activeLeaseId, activeBlob = -1, -1, ""
 	local nonce, nonceEnd = 0, 0
-	local lastCycleEndAt = clock()
+	local lastCycleEndAt = os.clock()
 
 	local function checkStopOnBoundary(): boolean
 		if not currentJob or needLease then return true end
@@ -1746,7 +1927,7 @@ task.spawn(function()
 			if not bridgeOnline or not poolOnline or not currentJob then engine.resetPhase() end
 			isMiningActive = false
 			if isPausedByFps or not bridgeOnline or not poolOnline or globalPaused then liveRateHps = 0 end
-			lastCycleEndAt = clock()
+			lastCycleEndAt = os.clock()
 			waitEventWithTimeout(mineWakeEvent, 0.25)
 		else
 			isMiningActive = true
@@ -1768,15 +1949,15 @@ task.spawn(function()
 			end
 
 			local nextNonce, sliceCount, sliceSteps, exhausted = engine.runSlice(
-				sliceBudgetSec, nonce, nonceEnd, 1, checkStopOnBoundary, isActive, false
+				sliceBudgetSec, nonce, nonceEnd, 1, checkStopOnBoundary, isActive
 			)
 			nonce = nextNonce
 			if exhausted then
 				exhaustedLeaseId = activeLeaseId; exhaustedSlotCount = 1; needLease = true; wakeNetwork()
 			end
 
-			local nowEnd = clock()
-			local cycleWall = max(nowEnd - lastCycleEndAt, 0.001)
+			local nowEnd = os.clock()
+			local cycleWall = math.max(nowEnd - lastCycleEndAt, 0.001)
 			lastCycleEndAt = nowEnd
 			pendingHashes = pendingHashes + sliceCount
 			if sliceSteps > 0 then
@@ -1792,3 +1973,5 @@ task.spawn(function()
 		end
 	end
 end)
+
+-- === END OF BridgeClient.luau ===
