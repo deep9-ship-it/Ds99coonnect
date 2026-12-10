@@ -1271,16 +1271,15 @@ local function runPhase4SliceLoop(
 			p11 = band(p11 + x2,  MASK_32); p12 = band(p12 + x7,  MASK_32)
 			p13 = band(p13 + x12, MASK_32); p14 = band(p14 + x1,  MASK_32)
 			p15 = band(p15 + x6,  MASK_32); p16 = band(p16 + x11, MASK_32)
+			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
+			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
+			bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
+			bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
+			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
+			bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
+			bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 		end
-
-		bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
-		bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
-		bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
-		bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
-		bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
-		bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
-		bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
-		bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 	end
 
 	if stepEnd == 683 then
@@ -1551,16 +1550,15 @@ local function runPhase4SliceUnroll(
 			p11 = band(p11 + x2,  MASK_32); p12 = band(p12 + x7,  MASK_32)
 			p13 = band(p13 + x12, MASK_32); p14 = band(p14 + x1,  MASK_32)
 			p15 = band(p15 + x6,  MASK_32); p16 = band(p16 + x11, MASK_32)
+			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
+			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
+			bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
+			bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
+			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
+			bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
+			bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 		end
-
-		bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
-		bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
-		bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
-		bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
-		bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
-		bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
-		bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
-		bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 	end
 
 	if stepEnd == 683 then
@@ -2464,12 +2462,13 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 	}
 
 	local katPassed = false
-	if estHashTimeSec <= 0.85 and isActiveFn() then
+	if estHashTimeSec <= 1.50 and isActiveFn() then
+		local katMaxFrames = clamp(math.ceil((estHashTimeSec * 2.0) / max(benchBudgetSec, 0.002)) + 20, 200, 600)
 		local katEngine = createEngine(function() end, buffers, secPerStep, secPerSalsa, (selectedKernel == "unrolled"), maxBatchSteps, true)
 		katEngine.prepareJob("KAT", KAT_HEADER_HEX, "00000000")
 		local katNonce = 0x4f4e4d4c
 		local katCpu = 0
-		for _ = 1, 200 do
+		for _ = 1, katMaxFrames do
 			if not isActiveFn() then break end
 			local ts0 = clock()
 			local nextN, doneCount = katEngine.runSlice(benchBudgetSec, katNonce, 0x4f4e4d4c, 1, function() return false end, isActiveFn, false)
@@ -2491,7 +2490,7 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 			katEngine.prepareJob("KAT2", KAT_HEADER_HEX, "00000000")
 			katNonce = 0x4f4e4d4c
 			local katCpu2 = 0
-			for _ = 1, 250 do
+			for _ = 1, katMaxFrames + 50 do
 				if not isActiveFn() then break end
 				local ts0 = clock()
 				local nextN, doneCount = katEngine.runSlice(benchBudgetSec, katNonce, 0x4f4e4d4c, 1, function() return false end, isActiveFn, false)
@@ -2508,7 +2507,7 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 				end
 			end
 		end
-	else
+	elseif isActiveFn() then
 		katPassed = true
 	end
 
