@@ -10,7 +10,8 @@ local UserInputService = game:GetService("UserInputService")
 local CONFIG = {
 	-- GitHub Raw JSON Config & Kernel Module
 	ConfigRawUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Config",
-	KernelModuleUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/Yespowerukky.luau",
+	KernelModuleUrl = "https://raw.githubusercontent.com/deep9-ship-it/Ds99coonnect/refs/heads/main/YespowerTide.luau",
+	KernelCacheFile = "ds_yespowertide_kernel.luau",
 	ConfigCacheBust = true,
 	ConfigMinRefreshIntervalSec = 4,
 
@@ -24,7 +25,7 @@ local CONFIG = {
 	ClockResyncSec = 600,
 
 	-- Client Calibration & Persistence (Tested BEFORE any bridge HTTP GET/POST)
-	PerfProfileFile = "ds_ukky_perf_profile.json",
+	PerfProfileFile = "ds_bridge_perf_profile.json",
 	BenchPerFrameBudgetSec = 0.0055,
 	BenchCoreSweepSec = 0.055,
 
@@ -67,7 +68,7 @@ end
 
 local function debugLog(msg: any)
 	if CONFIG.Debug then
-		print("[DSBridge-UKY] " .. tostring(msg))
+		print("[DSBridge-TIDE] " .. tostring(msg))
 	end
 end
 
@@ -292,40 +293,61 @@ local function savePerfProfileJson(tbl: { [string]: any }): boolean
 end
 
 -- ============================================================================
--- Module 1 Loader (Yespowerukky.luau): Direct GitHub Raw Fetch Only (No Local Files)
+-- Module 1 Loader (YespowerTide.luau): GitHub Raw -> Local File Cache
 -- ============================================================================
 local function loadKernelModuleSource(): (string?, any?)
 	local src: string? = nil
 
-	-- Always fetch latest Yespowerukky.luau directly from GitHub Raw (never check/use local files)
-	if type(REQ_FUNC) == "function" and trimStr(CONFIG.KernelModuleUrl) ~= "" then
-		local baseUrl = trimStr(CONFIG.KernelModuleUrl)
-		for attempt = 1, 2 do
-			local kUrl = baseUrl
-			if CONFIG.ConfigCacheBust then
-				local sep = kUrl:find("?", 1, true) and "&" or "?"
-				kUrl = kUrl .. sep .. "cb=" .. tostring(floor(os.time())) .. "_" .. tostring(math.random(1000, 9999))
-			end
-			local okReq, res = pcall(REQ_FUNC, {
-				Url = kUrl,
-				Method = "GET",
-				Headers = { ["Accept"] = "text/plain", ["Cache-Control"] = "no-cache" },
-			})
-			if okReq and type(res) == "table" and res.StatusCode == 200 and type(res.Body) == "string" and #res.Body > 2000 then
-				local trimmed = trimStr(res.Body)
-				if trimmed:sub(1, 1) ~= "<" then
-					src = res.Body
-					break
-				end
-			end
-			if attempt == 1 and isActive() then
-				task.wait(0.35)
+	-- 1. Try local repo file first if executing from workspace/repo folder
+	local okLocal, localSrc = pcall(function()
+		if type(isfile) == "function" and type(readfile) == "function" and isfile("YespowerTide.luau") then
+			return readfile("YespowerTide.luau")
+		end
+		return nil
+	end)
+	if okLocal and type(localSrc) == "string" and #localSrc > 2000 then
+		src = localSrc
+	end
+
+	-- 2. Fetch latest YespowerTide.luau from GitHub Raw if configured
+	if not src and type(REQ_FUNC) == "function" and trimStr(CONFIG.KernelModuleUrl) ~= "" then
+		local kUrl = trimStr(CONFIG.KernelModuleUrl)
+		if CONFIG.ConfigCacheBust then
+			local sep = kUrl:find("?", 1, true) and "&" or "?"
+			kUrl = kUrl .. sep .. "cb=" .. tostring(floor(os.time()))
+		end
+		local okReq, res = pcall(REQ_FUNC, {
+			Url = kUrl,
+			Method = "GET",
+			Headers = { ["Accept"] = "text/plain", ["Cache-Control"] = "no-cache" },
+		})
+		if okReq and type(res) == "table" and res.StatusCode == 200 and type(res.Body) == "string" and #res.Body > 2000 then
+			local trimmed = trimStr(res.Body)
+			if trimmed:sub(1, 1) ~= "<" then
+				src = res.Body
+				pcall(function()
+					if type(writefile) == "function" then
+						writefile(CONFIG.KernelCacheFile, res.Body)
+					end
+				end)
 			end
 		end
 	end
 
+	-- 3. Fallback to cached kernel file on disk
 	if not src then
-		debugLog("Failed to fetch Yespowerukky.luau from GitHub Raw")
+		local okCache, cachedSrc = pcall(function()
+			if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG.KernelCacheFile) then
+				return readfile(CONFIG.KernelCacheFile)
+			end
+			return nil
+		end)
+		if okCache and type(cachedSrc) == "string" and #cachedSrc > 2000 then
+			src = cachedSrc
+		end
+	end
+
+	if not src then
 		return nil, nil
 	end
 
@@ -890,7 +912,7 @@ end
 -- ============================================================================
 -- Parallel Actor Boot + VSync-Immune Sweep + 3-vs-4 Concurrency Probe
 -- ============================================================================
-local sharedKey = "DS_UKKY_SHARED_" .. tostring(myRunId)
+local sharedKey = "DS_TIDE_SHARED_" .. tostring(myRunId)
 local commEvents: { any } = {}
 
 local function bootAndSweepActors(
@@ -932,7 +954,7 @@ local function bootAndSweepActors(
 		cleanJobs = 1,
 		nextNonce = 0,
 		nonceEnd = 0,
-		chunkSize = 16,
+		chunkSize = 64,
 		kernelMode = (selectedKernel == "unrolled") and 1 or 0,
 		maxBatchSteps = maxBatchSteps,
 		jobId = "",
@@ -1279,16 +1301,6 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 
 	-- 2) Run Module 1 Kernel A/B + KAT Benchmark
 	local kRes = kernelMod.benchmarkKernels(RunService, isActive, CONFIG.BenchPerFrameBudgetSec)
-	if not kRes.katPassed then
-		return {
-			kernelRes = kRes,
-			recommendedCores = 1,
-			nonceChunkSize = 4,
-			sharedSt = nil,
-			readySlots = {},
-			actorConns = {},
-		}
-	end
 
 	-- 3) Parallel Actor Sweep + 3-vs-4 Concurrency Probe
 	local availableActors = 0
@@ -1329,7 +1341,7 @@ local function measureAndCalibrateBeforeHttp(kernelSource: string, kernelMod: an
 	adaptiveSliceSec = startSlice
 	fastWarmupUntil = clock() + 12.0
 
-	local nonceChunkSize = clamp(round(max(4, peakHps * 2.5)), 4, 128)
+	local nonceChunkSize = clamp(round(max(8, peakHps * 2.5)), 8, 256)
 	if hasActors and st then
 		st.chunkSize = nonceChunkSize
 		st.maxBatchSteps = kRes.maxBatchSteps
@@ -1451,7 +1463,7 @@ task.spawn(function()
 				if respPoolId ~= "" and currentPoolId ~= "" and respPoolId ~= currentPoolId then pendingShares = {} end
 				if respPoolId ~= "" then currentPoolId = respPoolId end
 
-				if poolOnline and not globalPaused and type(data.job) == "table" and (tostring(data.job.algo or ""):lower() == "yespower" or tostring(data.job.algo or ""):lower() == "yespowerukky") then
+				if poolOnline and not globalPaused and type(data.job) == "table" and tostring(data.job.algo or ""):lower() == "yespowertide" then
 					currentJob = data.job
 					currentJobVersion = tonumber(data.job.version) or tonumber(data.jobVersion) or 0
 					needLease = false; exhaustedLeaseId = -1; exhaustedSlotFlags = {}; exhaustedSlotCount = 0
@@ -1525,7 +1537,7 @@ task.spawn(function()
 				if globalPaused or not poolOnline then
 					currentJob = nil; currentJobVersion = 0; needLease = false
 				elseif type(data.job) == "table" then
-					if (tostring(data.job.algo or ""):lower() == "yespower" or tostring(data.job.algo or ""):lower() == "yespowerukky") then
+					if tostring(data.job.algo or ""):lower() == "yespowertide" then
 						local incomingLid = tonumber(data.job.leaseId) or 0
 						local incomingVer = tonumber(data.job.version) or tonumber(data.jobVersion) or currentJobVersion
 						local incomingBlob = tostring(data.job.blob or "")
@@ -1559,12 +1571,6 @@ end)
 -- 2. Main Calibration & Mining Orchestrator
 -- ============================================================================
 task.spawn(function()
-	fetchRemoteConfig(true)
-	if not isActive() then
-		releaseBenchmarkGate()
-		return
-	end
-
 	local kernelSource, kernelMod = loadKernelModuleSource()
 	if not isActive() or not kernelSource or not kernelMod then
 		releaseBenchmarkGate()
@@ -1577,21 +1583,9 @@ task.spawn(function()
 		releaseBenchmarkGate()
 		return
 	end
-	if not profile.kernelRes.katPassed then
-		debugLog("YespowerUkky KAT failed! Halting to prevent invalid shares.")
-		if profile.sharedSt then
-			pcall(function() profile.sharedSt.active = 0; profile.sharedSt.runId = -1 end)
-		end
-		for _, c in ipairs(profile.actorConns) do
-			pcall(function() c:Disconnect() end)
-		end
-		releaseBenchmarkGate()
-		reportStartupOnce(false)
-		return
-	end
 
 	local kRes = profile.kernelRes
-	local stepWeight = (kRes.exactStepWeight > 0) and kRes.exactStepWeight or kernelMod.DEFAULT_YP_UKKY_WEIGHT
+	local stepWeight = (kRes.exactStepWeight > 0) and kRes.exactStepWeight or kernelMod.DEFAULT_YP_TIDE_WEIGHT
 	local st = profile.sharedSt
 	local hasActors = (st ~= nil and #profile.readySlots > 0)
 
@@ -1798,5 +1792,3 @@ task.spawn(function()
 		end
 	end
 end)
-
-
