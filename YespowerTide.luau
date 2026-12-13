@@ -43,7 +43,7 @@ local MASK_16 = 0xFFFF
 local MASK_32 = 0xFFFFFFFF
 local S_MASK = 32767
 local V_MASK = 2047
-local DEFAULT_YP_TIDE_WEIGHT = 2840.8
+local DEFAULT_YP_TIDE_WEIGHT = 2812.8
 
 local KAT_HEADER_HEX = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
 local KAT_EXPECTED_HEX = "66cdd2fa32fd05c3c2bc8fc44744956c1ab17a929615a4062b7d4cbcf6afca6c"
@@ -151,7 +151,7 @@ local function ypBlockmixPwxform10_r1(
 			t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 			p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 			p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-			bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
+			bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
 
 			s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 			xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -164,7 +164,7 @@ local function ypBlockmixPwxform10_r1(
 			t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 			p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 			p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-			bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
+			bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
 			wByte = wByte + 16
 
 			s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
@@ -179,7 +179,7 @@ local function ypBlockmixPwxform10_r1(
 			p11 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 			p12 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
 			if roundIdx == 0 then
-				bwriteu32(S0, wByte, p9); bwriteu32(S0, wByte + 4, p10); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p11); bwriteu32(S0, wByte + 12, p12)
+				bwriteu32(S0, wByte, p9); bwriteu32(S0, wByte + 4, p10); bwriteu32(S0, wByte + 8, p11); bwriteu32(S0, wByte + 12, p12)
 			end
 
 			s0b = band(p13, MASK_15B); s1b = band(p14, MASK_15B)
@@ -194,7 +194,7 @@ local function ypBlockmixPwxform10_r1(
 			p15 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 			p16 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
 			if roundIdx == 0 then
-				bwriteu32(S1, wByte, p13); bwriteu32(S1, wByte + 4, p14); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p15); bwriteu32(S1, wByte + 12, p16)
+				bwriteu32(S1, wByte, p13); bwriteu32(S1, wByte + 4, p14); bwriteu32(S1, wByte + 8, p15); bwriteu32(S1, wByte + 12, p16)
 				wByte = wByte + 16
 			end
 		end
@@ -202,13 +202,13 @@ local function ypBlockmixPwxform10_r1(
 		S0, S1, S2 = S2, S0, S1
 		wByte = band(wByte, S_MASK)
 		if blk == 0 then
-			bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 16, p5); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 20, p6)
-			bwriteu32(X, bo + 24, p7); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 28, p8); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 40, p11); local __rb = breadu32(X, 0); bwriteu32(X, bo + 44, p12)
-			bwriteu32(X, bo + 48, p13); local __rb = breadu32(X, 0); bwriteu32(X, bo + 52, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2)
+			bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4)
+			bwriteu32(X, bo + 16, p5);  bwriteu32(X, bo + 20, p6)
+			bwriteu32(X, bo + 24, p7);  bwriteu32(X, bo + 28, p8)
+			bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10)
+			bwriteu32(X, bo + 40, p11); bwriteu32(X, bo + 44, p12)
+			bwriteu32(X, bo + 48, p13); bwriteu32(X, bo + 52, p14)
 			bwriteu32(X, bo + 56, p15); bwriteu32(X, bo + 60, p16)
 		end
 	end
@@ -234,13 +234,13 @@ local function ypBlockmixPwxform10_r1(
 	x12 = bxor(x12, rrotate(x15 + x14, 25)); x13 = bxor(x13, rrotate(x12 + x15, 23))
 	x14 = bxor(x14, rrotate(x13 + x12, 19)); x15 = bxor(x15, rrotate(x14 + x13, 14))
 
-	bwriteu32(X, lastOffB,      p1  + x0);  bwriteu32(X, lastOffB + 4,  p2  + x5); local __rb = breadu32(X, 0)
-	bwriteu32(X, lastOffB + 8,  p3  + x10); bwriteu32(X, lastOffB + 12, p4  + x15); local __rb = breadu32(X, 0)
-	bwriteu32(X, lastOffB + 16, p5  + x4); local __rb = breadu32(X, 0);  bwriteu32(X, lastOffB + 20, p6  + x9)
-	bwriteu32(X, lastOffB + 24, p7  + x14); local __rb = breadu32(X, 0); bwriteu32(X, lastOffB + 28, p8  + x3); local __rb = breadu32(X, 0)
-	bwriteu32(X, lastOffB + 32, p9  + x8);  bwriteu32(X, lastOffB + 36, p10 + x13); local __rb = breadu32(X, 0)
-	bwriteu32(X, lastOffB + 40, p11 + x2); local __rb = breadu32(X, 0);  bwriteu32(X, lastOffB + 44, p12 + x7)
-	bwriteu32(X, lastOffB + 48, p13 + x12); local __rb = breadu32(X, 0); bwriteu32(X, lastOffB + 52, p14 + x1); local __rb = breadu32(X, 0)
+	bwriteu32(X, lastOffB,      p1  + x0);  bwriteu32(X, lastOffB + 4,  p2  + x5)
+	bwriteu32(X, lastOffB + 8,  p3  + x10); bwriteu32(X, lastOffB + 12, p4  + x15)
+	bwriteu32(X, lastOffB + 16, p5  + x4);  bwriteu32(X, lastOffB + 20, p6  + x9)
+	bwriteu32(X, lastOffB + 24, p7  + x14); bwriteu32(X, lastOffB + 28, p8  + x3)
+	bwriteu32(X, lastOffB + 32, p9  + x8);  bwriteu32(X, lastOffB + 36, p10 + x13)
+	bwriteu32(X, lastOffB + 40, p11 + x2);  bwriteu32(X, lastOffB + 44, p12 + x7)
+	bwriteu32(X, lastOffB + 48, p13 + x12); bwriteu32(X, lastOffB + 52, p14 + x1)
 	bwriteu32(X, lastOffB + 56, p15 + x6);  bwriteu32(X, lastOffB + 60, p16 + x11)
 	return S0, S1, S2, wByte
 end
@@ -281,7 +281,7 @@ local function ypBlockmixPwxform10_r8_plain(
 		t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 		p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 		p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-		bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
+		bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
 
 		s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 		xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -294,7 +294,7 @@ local function ypBlockmixPwxform10_r8_plain(
 		t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 		p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 		p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-		bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
+		bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
 
 		s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 		xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -308,7 +308,7 @@ local function ypBlockmixPwxform10_r8_plain(
 		p11 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 		p12 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
 		local w16 = wByte + 16
-		bwriteu32(S0, w16, p9); bwriteu32(S0, w16 + 4, p10); local __rb = breadu32(S0, 0); bwriteu32(S0, w16 + 8, p11); bwriteu32(S0, w16 + 12, p12)
+		bwriteu32(S0, w16, p9); bwriteu32(S0, w16 + 4, p10); bwriteu32(S0, w16 + 8, p11); bwriteu32(S0, w16 + 12, p12)
 
 		s0b = band(p13, MASK_15B); s1b = band(p14, MASK_15B)
 		xh0 = band(p14, MASK_16); xh1 = rshift(p14, 16)
@@ -321,7 +321,7 @@ local function ypBlockmixPwxform10_r8_plain(
 		t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 		p15 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 		p16 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-		bwriteu32(S1, w16, p13); bwriteu32(S1, w16 + 4, p14); local __rb = breadu32(S1, 0); bwriteu32(S1, w16 + 8, p15); bwriteu32(S1, w16 + 12, p16)
+		bwriteu32(S1, w16, p13); bwriteu32(S1, w16 + 4, p14); bwriteu32(S1, w16 + 8, p15); bwriteu32(S1, w16 + 12, p16)
 
 		local wR = wByte + 32
 		for _ = 1, 2 do
@@ -336,7 +336,7 @@ local function ypBlockmixPwxform10_r8_plain(
 			t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 			p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 			p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-			bwriteu32(S0, wR, p1); bwriteu32(S0, wR + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wR + 8, p3); bwriteu32(S0, wR + 12, p4)
+			bwriteu32(S0, wR, p1); bwriteu32(S0, wR + 4, p2); bwriteu32(S0, wR + 8, p3); bwriteu32(S0, wR + 12, p4)
 
 			s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 			xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -349,7 +349,7 @@ local function ypBlockmixPwxform10_r8_plain(
 			t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 			p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 			p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-			bwriteu32(S1, wR, p5); bwriteu32(S1, wR + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wR + 8, p7); bwriteu32(S1, wR + 12, p8)
+			bwriteu32(S1, wR, p5); bwriteu32(S1, wR + 4, p6); bwriteu32(S1, wR + 8, p7); bwriteu32(S1, wR + 12, p8)
 			wR = wR + 16
 
 			s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
@@ -380,13 +380,13 @@ local function ypBlockmixPwxform10_r8_plain(
 		S0, S1, S2 = S2, S0, S1
 		wByte = band(wByte + 64, S_MASK)
 		if blk < 15 then
-			bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 16, p5); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 20, p6)
-			bwriteu32(X, bo + 24, p7); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 28, p8); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10); local __rb = breadu32(X, 0)
-			bwriteu32(X, bo + 40, p11); local __rb = breadu32(X, 0); bwriteu32(X, bo + 44, p12)
-			bwriteu32(X, bo + 48, p13); local __rb = breadu32(X, 0); bwriteu32(X, bo + 52, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2)
+			bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4)
+			bwriteu32(X, bo + 16, p5);  bwriteu32(X, bo + 20, p6)
+			bwriteu32(X, bo + 24, p7);  bwriteu32(X, bo + 28, p8)
+			bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10)
+			bwriteu32(X, bo + 40, p11); bwriteu32(X, bo + 44, p12)
+			bwriteu32(X, bo + 48, p13); bwriteu32(X, bo + 52, p14)
 			bwriteu32(X, bo + 56, p15); bwriteu32(X, bo + 60, p16)
 		end
 	end
@@ -412,13 +412,13 @@ local function ypBlockmixPwxform10_r8_plain(
 	x12 = bxor(x12, rrotate(x15 + x14, 25)); x13 = bxor(x13, rrotate(x12 + x15, 23))
 	x14 = bxor(x14, rrotate(x13 + x12, 19)); x15 = bxor(x15, rrotate(x14 + x13, 14))
 
-	bwriteu32(X, 960,  p1  + x0);  bwriteu32(X, 964,  p2  + x5); local __rb = breadu32(X, 0)
-	bwriteu32(X, 968,  p3  + x10); bwriteu32(X, 972,  p4  + x15); local __rb = breadu32(X, 0)
-	bwriteu32(X, 976,  p5  + x4); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6  + x9)
-	bwriteu32(X, 984,  p7  + x14); local __rb = breadu32(X, 0); bwriteu32(X, 988,  p8  + x3); local __rb = breadu32(X, 0)
-	bwriteu32(X, 992,  p9  + x8);  bwriteu32(X, 996,  p10 + x13); local __rb = breadu32(X, 0)
-	bwriteu32(X, 1000, p11 + x2); local __rb = breadu32(X, 0);  bwriteu32(X, 1004, p12 + x7)
-	bwriteu32(X, 1008, p13 + x12); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14 + x1); local __rb = breadu32(X, 0)
+	bwriteu32(X, 960,  p1  + x0);  bwriteu32(X, 964,  p2  + x5)
+	bwriteu32(X, 968,  p3  + x10); bwriteu32(X, 972,  p4  + x15)
+	bwriteu32(X, 976,  p5  + x4);  bwriteu32(X, 980,  p6  + x9)
+	bwriteu32(X, 984,  p7  + x14); bwriteu32(X, 988,  p8  + x3)
+	bwriteu32(X, 992,  p9  + x8);  bwriteu32(X, 996,  p10 + x13)
+	bwriteu32(X, 1000, p11 + x2);  bwriteu32(X, 1004, p12 + x7)
+	bwriteu32(X, 1008, p13 + x12); bwriteu32(X, 1012, p14 + x1)
 	bwriteu32(X, 1016, p15 + x6);  bwriteu32(X, 1020, p16 + x11)
 	return S0, S1, S2, wByte
 end
@@ -445,19 +445,19 @@ local function runPhase2Slice(
 				for m = 0, 64, 64 do
 					local sOff = jb + m
 					bwriteu32(X1, m,      bxor(breadu32(X1, m),      breadu32(srcS, sOff)))
-					bwriteu32(X1, m + 4,  bxor(breadu32(X1, m + 4),  breadu32(srcS, sOff + 4))); local __rb = breadu32(X1, 0)
+					bwriteu32(X1, m + 4,  bxor(breadu32(X1, m + 4),  breadu32(srcS, sOff + 4)))
 					bwriteu32(X1, m + 8,  bxor(breadu32(X1, m + 8),  breadu32(srcS, sOff + 8)))
-					bwriteu32(X1, m + 12, bxor(breadu32(X1, m + 12), breadu32(srcS, sOff + 12))); local __rb = breadu32(X1, 0)
-					bwriteu32(X1, m + 16, bxor(breadu32(X1, m + 16), breadu32(srcS, sOff + 16))); local __rb = breadu32(X1, 0)
+					bwriteu32(X1, m + 12, bxor(breadu32(X1, m + 12), breadu32(srcS, sOff + 12)))
+					bwriteu32(X1, m + 16, bxor(breadu32(X1, m + 16), breadu32(srcS, sOff + 16)))
 					bwriteu32(X1, m + 20, bxor(breadu32(X1, m + 20), breadu32(srcS, sOff + 20)))
-					bwriteu32(X1, m + 24, bxor(breadu32(X1, m + 24), breadu32(srcS, sOff + 24))); local __rb = breadu32(X1, 0)
-					bwriteu32(X1, m + 28, bxor(breadu32(X1, m + 28), breadu32(srcS, sOff + 28))); local __rb = breadu32(X1, 0)
+					bwriteu32(X1, m + 24, bxor(breadu32(X1, m + 24), breadu32(srcS, sOff + 24)))
+					bwriteu32(X1, m + 28, bxor(breadu32(X1, m + 28), breadu32(srcS, sOff + 28)))
 					bwriteu32(X1, m + 32, bxor(breadu32(X1, m + 32), breadu32(srcS, sOff + 32)))
-					bwriteu32(X1, m + 36, bxor(breadu32(X1, m + 36), breadu32(srcS, sOff + 36))); local __rb = breadu32(X1, 0)
-					bwriteu32(X1, m + 40, bxor(breadu32(X1, m + 40), breadu32(srcS, sOff + 40))); local __rb = breadu32(X1, 0)
+					bwriteu32(X1, m + 36, bxor(breadu32(X1, m + 36), breadu32(srcS, sOff + 36)))
+					bwriteu32(X1, m + 40, bxor(breadu32(X1, m + 40), breadu32(srcS, sOff + 40)))
 					bwriteu32(X1, m + 44, bxor(breadu32(X1, m + 44), breadu32(srcS, sOff + 44)))
-					bwriteu32(X1, m + 48, bxor(breadu32(X1, m + 48), breadu32(srcS, sOff + 48))); local __rb = breadu32(X1, 0)
-					bwriteu32(X1, m + 52, bxor(breadu32(X1, m + 52), breadu32(srcS, sOff + 52))); local __rb = breadu32(X1, 0)
+					bwriteu32(X1, m + 48, bxor(breadu32(X1, m + 48), breadu32(srcS, sOff + 48)))
+					bwriteu32(X1, m + 52, bxor(breadu32(X1, m + 52), breadu32(srcS, sOff + 52)))
 					bwriteu32(X1, m + 56, bxor(breadu32(X1, m + 56), breadu32(srcS, sOff + 56)))
 					bwriteu32(X1, m + 60, bxor(breadu32(X1, m + 60), breadu32(srcS, sOff + 60)))
 				end
@@ -510,13 +510,13 @@ local function runPhase2Slice(
 				t13 = band(t13 + x12, MASK_32); t14 = band(t14 + x1,  MASK_32)
 				t15 = band(t15 + x6,  MASK_32); t16 = band(t16 + x11, MASK_32)
 
-				bwriteu32(X1, bo,      t1);  bwriteu32(X1, bo + 4,  t2); local __rb = breadu32(X1, 0)
-				bwriteu32(X1, bo + 8,  t3);  bwriteu32(X1, bo + 12, t4); local __rb = breadu32(X1, 0)
-				bwriteu32(X1, bo + 16, t5); local __rb = breadu32(X1, 0);  bwriteu32(X1, bo + 20, t6)
-				bwriteu32(X1, bo + 24, t7); local __rb = breadu32(X1, 0);  bwriteu32(X1, bo + 28, t8); local __rb = breadu32(X1, 0)
-				bwriteu32(X1, bo + 32, t9);  bwriteu32(X1, bo + 36, t10); local __rb = breadu32(X1, 0)
-				bwriteu32(X1, bo + 40, t11); local __rb = breadu32(X1, 0); bwriteu32(X1, bo + 44, t12)
-				bwriteu32(X1, bo + 48, t13); local __rb = breadu32(X1, 0); bwriteu32(X1, bo + 52, t14); local __rb = breadu32(X1, 0)
+				bwriteu32(X1, bo,      t1);  bwriteu32(X1, bo + 4,  t2)
+				bwriteu32(X1, bo + 8,  t3);  bwriteu32(X1, bo + 12, t4)
+				bwriteu32(X1, bo + 16, t5);  bwriteu32(X1, bo + 20, t6)
+				bwriteu32(X1, bo + 24, t7);  bwriteu32(X1, bo + 28, t8)
+				bwriteu32(X1, bo + 32, t9);  bwriteu32(X1, bo + 36, t10)
+				bwriteu32(X1, bo + 40, t11); bwriteu32(X1, bo + 44, t12)
+				bwriteu32(X1, bo + 48, t13); bwriteu32(X1, bo + 52, t14)
 				bwriteu32(X1, bo + 56, t15); bwriteu32(X1, bo + 60, t16)
 			end
 		end
@@ -601,7 +601,7 @@ local function runPhase3SliceLoop(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
+				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -614,7 +614,7 @@ local function runPhase3SliceLoop(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
+				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -628,7 +628,7 @@ local function runPhase3SliceLoop(
 				p11 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p12 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
 				local w16 = wByte + 16
-				bwriteu32(S0, w16, p9); bwriteu32(S0, w16 + 4, p10); local __rb = breadu32(S0, 0); bwriteu32(S0, w16 + 8, p11); bwriteu32(S0, w16 + 12, p12)
+				bwriteu32(S0, w16, p9); bwriteu32(S0, w16 + 4, p10); bwriteu32(S0, w16 + 8, p11); bwriteu32(S0, w16 + 12, p12)
 
 				s0b = band(p13, MASK_15B); s1b = band(p14, MASK_15B)
 				xh0 = band(p14, MASK_16); xh1 = rshift(p14, 16)
@@ -641,7 +641,7 @@ local function runPhase3SliceLoop(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p15 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p16 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, w16, p13); bwriteu32(S1, w16 + 4, p14); local __rb = breadu32(S1, 0); bwriteu32(S1, w16 + 8, p15); bwriteu32(S1, w16 + 12, p16)
+				bwriteu32(S1, w16, p13); bwriteu32(S1, w16 + 4, p14); bwriteu32(S1, w16 + 8, p15); bwriteu32(S1, w16 + 12, p16)
 
 				local wR = wByte + 32
 				for _ = 1, 2 do
@@ -656,7 +656,7 @@ local function runPhase3SliceLoop(
 					t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 					p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 					p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-					bwriteu32(S0, wR, p1); bwriteu32(S0, wR + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wR + 8, p3); bwriteu32(S0, wR + 12, p4)
+					bwriteu32(S0, wR, p1); bwriteu32(S0, wR + 4, p2); bwriteu32(S0, wR + 8, p3); bwriteu32(S0, wR + 12, p4)
 
 					s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 					xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -669,7 +669,7 @@ local function runPhase3SliceLoop(
 					t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 					p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 					p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-					bwriteu32(S1, wR, p5); bwriteu32(S1, wR + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wR + 8, p7); bwriteu32(S1, wR + 12, p8)
+					bwriteu32(S1, wR, p5); bwriteu32(S1, wR + 4, p6); bwriteu32(S1, wR + 8, p7); bwriteu32(S1, wR + 12, p8)
 					wR = wR + 16
 
 					s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
@@ -700,13 +700,13 @@ local function runPhase3SliceLoop(
 				S0, S1, S2 = S2, S0, S1
 				wByte = band(wByte + 64, S_MASK)
 				if blk < 15 then
-					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 16, p5); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 20, p6)
-					bwriteu32(X, bo + 24, p7); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 28, p8); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 40, p11); local __rb = breadu32(X, 0); bwriteu32(X, bo + 44, p12)
-					bwriteu32(X, bo + 48, p13); local __rb = breadu32(X, 0); bwriteu32(X, bo + 52, p14); local __rb = breadu32(X, 0)
+					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2)
+					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4)
+					bwriteu32(X, bo + 16, p5);  bwriteu32(X, bo + 20, p6)
+					bwriteu32(X, bo + 24, p7);  bwriteu32(X, bo + 28, p8)
+					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10)
+					bwriteu32(X, bo + 40, p11); bwriteu32(X, bo + 44, p12)
+					bwriteu32(X, bo + 48, p13); bwriteu32(X, bo + 52, p14)
 					bwriteu32(X, bo + 56, p15); bwriteu32(X, bo + 60, p16)
 				end
 			end
@@ -740,13 +740,13 @@ local function runPhase3SliceLoop(
 			p11 = band(p11 + x2,  MASK_32); p12 = band(p12 + x7,  MASK_32)
 			p13 = band(p13 + x12, MASK_32); p14 = band(p14 + x1,  MASK_32)
 			p15 = band(p15 + x6,  MASK_32); p16 = band(p16 + x11, MASK_32)
-			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
-			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
-			bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
-			bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
-			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
-			bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
-			bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2)
+			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4)
+			bwriteu32(X, 976,  p5);  bwriteu32(X, 980,  p6)
+			bwriteu32(X, 984,  p7);  bwriteu32(X, 988,  p8)
+			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10)
+			bwriteu32(X, 1000, p11); bwriteu32(X, 1004, p12)
+			bwriteu32(X, 1008, p13); bwriteu32(X, 1012, p14)
 			bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 		end
 		curStep = segEnd + 1
@@ -830,7 +830,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
+				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -843,7 +843,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
+				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -856,7 +856,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p11 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p12 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte + 16, p9); bwriteu32(S0, wByte + 20, p10); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 24, p11); bwriteu32(S0, wByte + 28, p12)
+				bwriteu32(S0, wByte + 16, p9); bwriteu32(S0, wByte + 20, p10); bwriteu32(S0, wByte + 24, p11); bwriteu32(S0, wByte + 28, p12)
 
 				s0b = band(p13, MASK_15B); s1b = band(p14, MASK_15B)
 				xh0 = band(p14, MASK_16); xh1 = rshift(p14, 16)
@@ -869,7 +869,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p15 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p16 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte + 16, p13); bwriteu32(S1, wByte + 20, p14); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 24, p15); bwriteu32(S1, wByte + 28, p16)
+				bwriteu32(S1, wByte + 16, p13); bwriteu32(S1, wByte + 20, p14); bwriteu32(S1, wByte + 24, p15); bwriteu32(S1, wByte + 28, p16)
 
 				-- Round 1
 				s0b = band(p1, MASK_15B); s1b = band(p2, MASK_15B)
@@ -883,7 +883,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte + 32, p1); bwriteu32(S0, wByte + 36, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 40, p3); bwriteu32(S0, wByte + 44, p4)
+				bwriteu32(S0, wByte + 32, p1); bwriteu32(S0, wByte + 36, p2); bwriteu32(S0, wByte + 40, p3); bwriteu32(S0, wByte + 44, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -896,7 +896,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte + 32, p5); bwriteu32(S1, wByte + 36, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 40, p7); bwriteu32(S1, wByte + 44, p8)
+				bwriteu32(S1, wByte + 32, p5); bwriteu32(S1, wByte + 36, p6); bwriteu32(S1, wByte + 40, p7); bwriteu32(S1, wByte + 44, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -934,7 +934,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte + 48, p1); bwriteu32(S0, wByte + 52, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 56, p3); bwriteu32(S0, wByte + 60, p4)
+				bwriteu32(S0, wByte + 48, p1); bwriteu32(S0, wByte + 52, p2); bwriteu32(S0, wByte + 56, p3); bwriteu32(S0, wByte + 60, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -947,7 +947,7 @@ local function runPhase3SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte + 48, p5); bwriteu32(S1, wByte + 52, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 56, p7); bwriteu32(S1, wByte + 60, p8)
+				bwriteu32(S1, wByte + 48, p5); bwriteu32(S1, wByte + 52, p6); bwriteu32(S1, wByte + 56, p7); bwriteu32(S1, wByte + 60, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -976,13 +976,13 @@ local function runPhase3SliceUnroll(
 				S0, S1, S2 = S2, S0, S1
 				wByte = band(wByte + 64, S_MASK)
 				if blk < 15 then
-					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 16, p5); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 20, p6)
-					bwriteu32(X, bo + 24, p7); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 28, p8); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 40, p11); local __rb = breadu32(X, 0); bwriteu32(X, bo + 44, p12)
-					bwriteu32(X, bo + 48, p13); local __rb = breadu32(X, 0); bwriteu32(X, bo + 52, p14); local __rb = breadu32(X, 0)
+					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2)
+					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4)
+					bwriteu32(X, bo + 16, p5);  bwriteu32(X, bo + 20, p6)
+					bwriteu32(X, bo + 24, p7);  bwriteu32(X, bo + 28, p8)
+					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10)
+					bwriteu32(X, bo + 40, p11); bwriteu32(X, bo + 44, p12)
+					bwriteu32(X, bo + 48, p13); bwriteu32(X, bo + 52, p14)
 					bwriteu32(X, bo + 56, p15); bwriteu32(X, bo + 60, p16)
 				end
 			end
@@ -1016,13 +1016,13 @@ local function runPhase3SliceUnroll(
 			p11 = band(p11 + x2,  MASK_32); p12 = band(p12 + x7,  MASK_32)
 			p13 = band(p13 + x12, MASK_32); p14 = band(p14 + x1,  MASK_32)
 			p15 = band(p15 + x6,  MASK_32); p16 = band(p16 + x11, MASK_32)
-			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
-			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
-			bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
-			bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
-			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
-			bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
-			bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2)
+			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4)
+			bwriteu32(X, 976,  p5);  bwriteu32(X, 980,  p6)
+			bwriteu32(X, 984,  p7);  bwriteu32(X, 988,  p8)
+			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10)
+			bwriteu32(X, 1000, p11); bwriteu32(X, 1004, p12)
+			bwriteu32(X, 1008, p13); bwriteu32(X, 1012, p14)
 			bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 		end
 		curStep = segEnd + 1
@@ -1038,19 +1038,19 @@ local function runPhase4FinalStep683(
 	for m = 0, 960, 64 do
 		local vb = jbase + m
 		bwriteu32(X, m,      bxor(breadu32(X, m),      breadu32(V, vb)))
-		bwriteu32(X, m + 4,  bxor(breadu32(X, m + 4),  breadu32(V, vb + 4))); local __rb = breadu32(X, 0)
+		bwriteu32(X, m + 4,  bxor(breadu32(X, m + 4),  breadu32(V, vb + 4)))
 		bwriteu32(X, m + 8,  bxor(breadu32(X, m + 8),  breadu32(V, vb + 8)))
-		bwriteu32(X, m + 12, bxor(breadu32(X, m + 12), breadu32(V, vb + 12))); local __rb = breadu32(X, 0)
-		bwriteu32(X, m + 16, bxor(breadu32(X, m + 16), breadu32(V, vb + 16))); local __rb = breadu32(X, 0)
+		bwriteu32(X, m + 12, bxor(breadu32(X, m + 12), breadu32(V, vb + 12)))
+		bwriteu32(X, m + 16, bxor(breadu32(X, m + 16), breadu32(V, vb + 16)))
 		bwriteu32(X, m + 20, bxor(breadu32(X, m + 20), breadu32(V, vb + 20)))
-		bwriteu32(X, m + 24, bxor(breadu32(X, m + 24), breadu32(V, vb + 24))); local __rb = breadu32(X, 0)
-		bwriteu32(X, m + 28, bxor(breadu32(X, m + 28), breadu32(V, vb + 28))); local __rb = breadu32(X, 0)
+		bwriteu32(X, m + 24, bxor(breadu32(X, m + 24), breadu32(V, vb + 24)))
+		bwriteu32(X, m + 28, bxor(breadu32(X, m + 28), breadu32(V, vb + 28)))
 		bwriteu32(X, m + 32, bxor(breadu32(X, m + 32), breadu32(V, vb + 32)))
-		bwriteu32(X, m + 36, bxor(breadu32(X, m + 36), breadu32(V, vb + 36))); local __rb = breadu32(X, 0)
-		bwriteu32(X, m + 40, bxor(breadu32(X, m + 40), breadu32(V, vb + 40))); local __rb = breadu32(X, 0)
+		bwriteu32(X, m + 36, bxor(breadu32(X, m + 36), breadu32(V, vb + 36)))
+		bwriteu32(X, m + 40, bxor(breadu32(X, m + 40), breadu32(V, vb + 40)))
 		bwriteu32(X, m + 44, bxor(breadu32(X, m + 44), breadu32(V, vb + 44)))
-		bwriteu32(X, m + 48, bxor(breadu32(X, m + 48), breadu32(V, vb + 48))); local __rb = breadu32(X, 0)
-		bwriteu32(X, m + 52, bxor(breadu32(X, m + 52), breadu32(V, vb + 52))); local __rb = breadu32(X, 0)
+		bwriteu32(X, m + 48, bxor(breadu32(X, m + 48), breadu32(V, vb + 48)))
+		bwriteu32(X, m + 52, bxor(breadu32(X, m + 52), breadu32(V, vb + 52)))
 		bwriteu32(X, m + 56, bxor(breadu32(X, m + 56), breadu32(V, vb + 56)))
 		bwriteu32(X, m + 60, bxor(breadu32(X, m + 60), breadu32(V, vb + 60)))
 	end
@@ -1105,13 +1105,13 @@ local function runPhase4SliceLoop(
 				local y15 = bxor(breadu32(X, bo + 56), breadu32(V, vo + 56))
 				local y16 = bxor(breadu32(X, bo + 60), breadu32(V, vo + 60))
 
-				bwriteu32(V, vo,      y1);  bwriteu32(V, vo + 4,  y2); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 8,  y3);  bwriteu32(V, vo + 12, y4); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 16, y5); local __rb = breadu32(V, 0);  bwriteu32(V, vo + 20, y6)
-				bwriteu32(V, vo + 24, y7); local __rb = breadu32(V, 0);  bwriteu32(V, vo + 28, y8); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 32, y9);  bwriteu32(V, vo + 36, y10); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 40, y11); local __rb = breadu32(V, 0); bwriteu32(V, vo + 44, y12)
-				bwriteu32(V, vo + 48, y13); local __rb = breadu32(V, 0); bwriteu32(V, vo + 52, y14); local __rb = breadu32(V, 0)
+				bwriteu32(V, vo,      y1);  bwriteu32(V, vo + 4,  y2)
+				bwriteu32(V, vo + 8,  y3);  bwriteu32(V, vo + 12, y4)
+				bwriteu32(V, vo + 16, y5);  bwriteu32(V, vo + 20, y6)
+				bwriteu32(V, vo + 24, y7);  bwriteu32(V, vo + 28, y8)
+				bwriteu32(V, vo + 32, y9);  bwriteu32(V, vo + 36, y10)
+				bwriteu32(V, vo + 40, y11); bwriteu32(V, vo + 44, y12)
+				bwriteu32(V, vo + 48, y13); bwriteu32(V, vo + 52, y14)
 				bwriteu32(V, vo + 56, y15); bwriteu32(V, vo + 60, y16)
 
 				p1  = bxor(p1,  y1);  p2  = bxor(p2,  y2);  p3  = bxor(p3,  y3);  p4  = bxor(p4,  y4)
@@ -1132,7 +1132,7 @@ local function runPhase4SliceLoop(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
+				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -1145,7 +1145,7 @@ local function runPhase4SliceLoop(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
+				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -1159,7 +1159,7 @@ local function runPhase4SliceLoop(
 				p11 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p12 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
 				local w16 = wByte + 16
-				bwriteu32(S0, w16, p9); bwriteu32(S0, w16 + 4, p10); local __rb = breadu32(S0, 0); bwriteu32(S0, w16 + 8, p11); bwriteu32(S0, w16 + 12, p12)
+				bwriteu32(S0, w16, p9); bwriteu32(S0, w16 + 4, p10); bwriteu32(S0, w16 + 8, p11); bwriteu32(S0, w16 + 12, p12)
 
 				s0b = band(p13, MASK_15B); s1b = band(p14, MASK_15B)
 				xh0 = band(p14, MASK_16); xh1 = rshift(p14, 16)
@@ -1172,7 +1172,7 @@ local function runPhase4SliceLoop(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p15 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p16 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, w16, p13); bwriteu32(S1, w16 + 4, p14); local __rb = breadu32(S1, 0); bwriteu32(S1, w16 + 8, p15); bwriteu32(S1, w16 + 12, p16)
+				bwriteu32(S1, w16, p13); bwriteu32(S1, w16 + 4, p14); bwriteu32(S1, w16 + 8, p15); bwriteu32(S1, w16 + 12, p16)
 
 				local wR = wByte + 32
 				for _ = 1, 2 do
@@ -1187,7 +1187,7 @@ local function runPhase4SliceLoop(
 					t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 					p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 					p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-					bwriteu32(S0, wR, p1); bwriteu32(S0, wR + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wR + 8, p3); bwriteu32(S0, wR + 12, p4)
+					bwriteu32(S0, wR, p1); bwriteu32(S0, wR + 4, p2); bwriteu32(S0, wR + 8, p3); bwriteu32(S0, wR + 12, p4)
 
 					s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 					xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -1200,7 +1200,7 @@ local function runPhase4SliceLoop(
 					t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 					p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 					p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-					bwriteu32(S1, wR, p5); bwriteu32(S1, wR + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wR + 8, p7); bwriteu32(S1, wR + 12, p8)
+					bwriteu32(S1, wR, p5); bwriteu32(S1, wR + 4, p6); bwriteu32(S1, wR + 8, p7); bwriteu32(S1, wR + 12, p8)
 					wR = wR + 16
 
 					s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
@@ -1231,13 +1231,13 @@ local function runPhase4SliceLoop(
 				S0, S1, S2 = S2, S0, S1
 				wByte = band(wByte + 64, S_MASK)
 				if blk < 15 then
-					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 16, p5); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 20, p6)
-					bwriteu32(X, bo + 24, p7); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 28, p8); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 40, p11); local __rb = breadu32(X, 0); bwriteu32(X, bo + 44, p12)
-					bwriteu32(X, bo + 48, p13); local __rb = breadu32(X, 0); bwriteu32(X, bo + 52, p14); local __rb = breadu32(X, 0)
+					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2)
+					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4)
+					bwriteu32(X, bo + 16, p5);  bwriteu32(X, bo + 20, p6)
+					bwriteu32(X, bo + 24, p7);  bwriteu32(X, bo + 28, p8)
+					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10)
+					bwriteu32(X, bo + 40, p11); bwriteu32(X, bo + 44, p12)
+					bwriteu32(X, bo + 48, p13); bwriteu32(X, bo + 52, p14)
 					bwriteu32(X, bo + 56, p15); bwriteu32(X, bo + 60, p16)
 				end
 			end
@@ -1271,13 +1271,13 @@ local function runPhase4SliceLoop(
 			p11 = band(p11 + x2,  MASK_32); p12 = band(p12 + x7,  MASK_32)
 			p13 = band(p13 + x12, MASK_32); p14 = band(p14 + x1,  MASK_32)
 			p15 = band(p15 + x6,  MASK_32); p16 = band(p16 + x11, MASK_32)
-			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
-			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
-			bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
-			bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
-			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
-			bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
-			bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2)
+			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4)
+			bwriteu32(X, 976,  p5);  bwriteu32(X, 980,  p6)
+			bwriteu32(X, 984,  p7);  bwriteu32(X, 988,  p8)
+			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10)
+			bwriteu32(X, 1000, p11); bwriteu32(X, 1004, p12)
+			bwriteu32(X, 1008, p13); bwriteu32(X, 1012, p14)
 			bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 		end
 	end
@@ -1336,13 +1336,13 @@ local function runPhase4SliceUnroll(
 				local y15 = bxor(breadu32(X, bo + 56), breadu32(V, vo + 56))
 				local y16 = bxor(breadu32(X, bo + 60), breadu32(V, vo + 60))
 
-				bwriteu32(V, vo,      y1);  bwriteu32(V, vo + 4,  y2); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 8,  y3);  bwriteu32(V, vo + 12, y4); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 16, y5); local __rb = breadu32(V, 0);  bwriteu32(V, vo + 20, y6)
-				bwriteu32(V, vo + 24, y7); local __rb = breadu32(V, 0);  bwriteu32(V, vo + 28, y8); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 32, y9);  bwriteu32(V, vo + 36, y10); local __rb = breadu32(V, 0)
-				bwriteu32(V, vo + 40, y11); local __rb = breadu32(V, 0); bwriteu32(V, vo + 44, y12)
-				bwriteu32(V, vo + 48, y13); local __rb = breadu32(V, 0); bwriteu32(V, vo + 52, y14); local __rb = breadu32(V, 0)
+				bwriteu32(V, vo,      y1);  bwriteu32(V, vo + 4,  y2)
+				bwriteu32(V, vo + 8,  y3);  bwriteu32(V, vo + 12, y4)
+				bwriteu32(V, vo + 16, y5);  bwriteu32(V, vo + 20, y6)
+				bwriteu32(V, vo + 24, y7);  bwriteu32(V, vo + 28, y8)
+				bwriteu32(V, vo + 32, y9);  bwriteu32(V, vo + 36, y10)
+				bwriteu32(V, vo + 40, y11); bwriteu32(V, vo + 44, y12)
+				bwriteu32(V, vo + 48, y13); bwriteu32(V, vo + 52, y14)
 				bwriteu32(V, vo + 56, y15); bwriteu32(V, vo + 60, y16)
 
 				p1  = bxor(p1,  y1);  p2  = bxor(p2,  y2);  p3  = bxor(p3,  y3);  p4  = bxor(p4,  y4)
@@ -1364,7 +1364,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
+				bwriteu32(S0, wByte, p1); bwriteu32(S0, wByte + 4, p2); bwriteu32(S0, wByte + 8, p3); bwriteu32(S0, wByte + 12, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -1377,7 +1377,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
+				bwriteu32(S1, wByte, p5); bwriteu32(S1, wByte + 4, p6); bwriteu32(S1, wByte + 8, p7); bwriteu32(S1, wByte + 12, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -1390,7 +1390,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p11 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p12 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte + 16, p9); bwriteu32(S0, wByte + 20, p10); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 24, p11); bwriteu32(S0, wByte + 28, p12)
+				bwriteu32(S0, wByte + 16, p9); bwriteu32(S0, wByte + 20, p10); bwriteu32(S0, wByte + 24, p11); bwriteu32(S0, wByte + 28, p12)
 
 				s0b = band(p13, MASK_15B); s1b = band(p14, MASK_15B)
 				xh0 = band(p14, MASK_16); xh1 = rshift(p14, 16)
@@ -1403,7 +1403,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p15 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p16 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte + 16, p13); bwriteu32(S1, wByte + 20, p14); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 24, p15); bwriteu32(S1, wByte + 28, p16)
+				bwriteu32(S1, wByte + 16, p13); bwriteu32(S1, wByte + 20, p14); bwriteu32(S1, wByte + 24, p15); bwriteu32(S1, wByte + 28, p16)
 
 				-- Round 1
 				s0b = band(p1, MASK_15B); s1b = band(p2, MASK_15B)
@@ -1417,7 +1417,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte + 32, p1); bwriteu32(S0, wByte + 36, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 40, p3); bwriteu32(S0, wByte + 44, p4)
+				bwriteu32(S0, wByte + 32, p1); bwriteu32(S0, wByte + 36, p2); bwriteu32(S0, wByte + 40, p3); bwriteu32(S0, wByte + 44, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -1430,7 +1430,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte + 32, p5); bwriteu32(S1, wByte + 36, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 40, p7); bwriteu32(S1, wByte + 44, p8)
+				bwriteu32(S1, wByte + 32, p5); bwriteu32(S1, wByte + 36, p6); bwriteu32(S1, wByte + 40, p7); bwriteu32(S1, wByte + 44, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -1468,7 +1468,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p3 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p4 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S0, wByte + 48, p1); bwriteu32(S0, wByte + 52, p2); local __rb = breadu32(S0, 0); bwriteu32(S0, wByte + 56, p3); bwriteu32(S0, wByte + 60, p4)
+				bwriteu32(S0, wByte + 48, p1); bwriteu32(S0, wByte + 52, p2); bwriteu32(S0, wByte + 56, p3); bwriteu32(S0, wByte + 60, p4)
 
 				s0b = band(p5, MASK_15B); s1b = band(p6, MASK_15B)
 				xh0 = band(p6, MASK_16); xh1 = rshift(p6, 16)
@@ -1481,7 +1481,7 @@ local function runPhase4SliceUnroll(
 				t = (q0 + breadu32(S0, s0b + 8)) + (q1s - mhi) * TWO_32; ts = t * INV_2E32; c = floor(ts)
 				p7 = bxor((ts - c) * TWO_32, breadu32(S1, s1b + 8))
 				p8 = bxor(mhi + c + breadu32(S0, s0b + 12), breadu32(S1, s1b + 12))
-				bwriteu32(S1, wByte + 48, p5); bwriteu32(S1, wByte + 52, p6); local __rb = breadu32(S1, 0); bwriteu32(S1, wByte + 56, p7); bwriteu32(S1, wByte + 60, p8)
+				bwriteu32(S1, wByte + 48, p5); bwriteu32(S1, wByte + 52, p6); bwriteu32(S1, wByte + 56, p7); bwriteu32(S1, wByte + 60, p8)
 
 				s0b = band(p9, MASK_15B); s1b = band(p10, MASK_15B)
 				xh0 = band(p10, MASK_16); xh1 = rshift(p10, 16)
@@ -1510,13 +1510,13 @@ local function runPhase4SliceUnroll(
 				S0, S1, S2 = S2, S0, S1
 				wByte = band(wByte + 64, S_MASK)
 				if blk < 15 then
-					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 16, p5); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 20, p6)
-					bwriteu32(X, bo + 24, p7); local __rb = breadu32(X, 0);  bwriteu32(X, bo + 28, p8); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10); local __rb = breadu32(X, 0)
-					bwriteu32(X, bo + 40, p11); local __rb = breadu32(X, 0); bwriteu32(X, bo + 44, p12)
-					bwriteu32(X, bo + 48, p13); local __rb = breadu32(X, 0); bwriteu32(X, bo + 52, p14); local __rb = breadu32(X, 0)
+					bwriteu32(X, bo,      p1);  bwriteu32(X, bo + 4,  p2)
+					bwriteu32(X, bo + 8,  p3);  bwriteu32(X, bo + 12, p4)
+					bwriteu32(X, bo + 16, p5);  bwriteu32(X, bo + 20, p6)
+					bwriteu32(X, bo + 24, p7);  bwriteu32(X, bo + 28, p8)
+					bwriteu32(X, bo + 32, p9);  bwriteu32(X, bo + 36, p10)
+					bwriteu32(X, bo + 40, p11); bwriteu32(X, bo + 44, p12)
+					bwriteu32(X, bo + 48, p13); bwriteu32(X, bo + 52, p14)
 					bwriteu32(X, bo + 56, p15); bwriteu32(X, bo + 60, p16)
 				end
 			end
@@ -1550,13 +1550,13 @@ local function runPhase4SliceUnroll(
 			p11 = band(p11 + x2,  MASK_32); p12 = band(p12 + x7,  MASK_32)
 			p13 = band(p13 + x12, MASK_32); p14 = band(p14 + x1,  MASK_32)
 			p15 = band(p15 + x6,  MASK_32); p16 = band(p16 + x11, MASK_32)
-			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2); local __rb = breadu32(X, 0)
-			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4); local __rb = breadu32(X, 0)
-			bwriteu32(X, 976,  p5); local __rb = breadu32(X, 0);  bwriteu32(X, 980,  p6)
-			bwriteu32(X, 984,  p7); local __rb = breadu32(X, 0);  bwriteu32(X, 988,  p8); local __rb = breadu32(X, 0)
-			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10); local __rb = breadu32(X, 0)
-			bwriteu32(X, 1000, p11); local __rb = breadu32(X, 0); bwriteu32(X, 1004, p12)
-			bwriteu32(X, 1008, p13); local __rb = breadu32(X, 0); bwriteu32(X, 1012, p14); local __rb = breadu32(X, 0)
+			bwriteu32(X, 960,  p1);  bwriteu32(X, 964,  p2)
+			bwriteu32(X, 968,  p3);  bwriteu32(X, 972,  p4)
+			bwriteu32(X, 976,  p5);  bwriteu32(X, 980,  p6)
+			bwriteu32(X, 984,  p7);  bwriteu32(X, 988,  p8)
+			bwriteu32(X, 992,  p9);  bwriteu32(X, 996,  p10)
+			bwriteu32(X, 1000, p11); bwriteu32(X, 1004, p12)
+			bwriteu32(X, 1008, p13); bwriteu32(X, 1012, p14)
 			bwriteu32(X, 1016, p15); bwriteu32(X, 1020, p16)
 		end
 	end
@@ -1628,32 +1628,32 @@ end
 local function permuteB128ToX1(B: buffer, X1: buffer)
 	for k = 0, 1 do
 		local kb = k * 64
-		bwriteu32(X1, kb,      breadu32(B, kb));      bwriteu32(X1, kb + 4,  breadu32(B, kb + 20)); local __rb = breadu32(X1, 0)
-		bwriteu32(X1, kb + 8,  breadu32(B, kb + 40)); bwriteu32(X1, kb + 12, breadu32(B, kb + 60)); local __rb = breadu32(X1, 0)
-		bwriteu32(X1, kb + 16, breadu32(B, kb + 16)); local __rb = breadu32(X1, 0); bwriteu32(X1, kb + 20, breadu32(B, kb + 36))
-		bwriteu32(X1, kb + 24, breadu32(B, kb + 56)); local __rb = breadu32(X1, 0); bwriteu32(X1, kb + 28, breadu32(B, kb + 12)); local __rb = breadu32(X1, 0)
-		bwriteu32(X1, kb + 32, breadu32(B, kb + 32)); bwriteu32(X1, kb + 36, breadu32(B, kb + 52)); local __rb = breadu32(X1, 0)
-		bwriteu32(X1, kb + 40, breadu32(B, kb + 8)); local __rb = breadu32(X1, 0);  bwriteu32(X1, kb + 44, breadu32(B, kb + 28))
-		bwriteu32(X1, kb + 48, breadu32(B, kb + 48)); local __rb = breadu32(X1, 0); bwriteu32(X1, kb + 52, breadu32(B, kb + 4)); local __rb = breadu32(X1, 0)
+		bwriteu32(X1, kb,      breadu32(B, kb));      bwriteu32(X1, kb + 4,  breadu32(B, kb + 20))
+		bwriteu32(X1, kb + 8,  breadu32(B, kb + 40)); bwriteu32(X1, kb + 12, breadu32(B, kb + 60))
+		bwriteu32(X1, kb + 16, breadu32(B, kb + 16)); bwriteu32(X1, kb + 20, breadu32(B, kb + 36))
+		bwriteu32(X1, kb + 24, breadu32(B, kb + 56)); bwriteu32(X1, kb + 28, breadu32(B, kb + 12))
+		bwriteu32(X1, kb + 32, breadu32(B, kb + 32)); bwriteu32(X1, kb + 36, breadu32(B, kb + 52))
+		bwriteu32(X1, kb + 40, breadu32(B, kb + 8));  bwriteu32(X1, kb + 44, breadu32(B, kb + 28))
+		bwriteu32(X1, kb + 48, breadu32(B, kb + 48)); bwriteu32(X1, kb + 52, breadu32(B, kb + 4))
 		bwriteu32(X1, kb + 56, breadu32(B, kb + 24)); bwriteu32(X1, kb + 60, breadu32(B, kb + 44))
 	end
 end
 
 local function readBlock15KeyWords(X: buffer, WBuf: buffer)
 	bwriteu32(WBuf, 0,  bxor(bswap32(breadu32(X, 960)),  0x36363636))
-	bwriteu32(WBuf, 4,  bxor(bswap32(breadu32(X, 1012)), 0x36363636)); local __rb = breadu32(WBuf, 0)
+	bwriteu32(WBuf, 4,  bxor(bswap32(breadu32(X, 1012)), 0x36363636))
 	bwriteu32(WBuf, 8,  bxor(bswap32(breadu32(X, 1000)), 0x36363636))
-	bwriteu32(WBuf, 12, bxor(bswap32(breadu32(X, 988)),  0x36363636)); local __rb = breadu32(WBuf, 0)
-	bwriteu32(WBuf, 16, bxor(bswap32(breadu32(X, 976)),  0x36363636)); local __rb = breadu32(WBuf, 0)
+	bwriteu32(WBuf, 12, bxor(bswap32(breadu32(X, 988)),  0x36363636))
+	bwriteu32(WBuf, 16, bxor(bswap32(breadu32(X, 976)),  0x36363636))
 	bwriteu32(WBuf, 20, bxor(bswap32(breadu32(X, 964)),  0x36363636))
-	bwriteu32(WBuf, 24, bxor(bswap32(breadu32(X, 1016)), 0x36363636)); local __rb = breadu32(WBuf, 0)
-	bwriteu32(WBuf, 28, bxor(bswap32(breadu32(X, 1004)), 0x36363636)); local __rb = breadu32(WBuf, 0)
+	bwriteu32(WBuf, 24, bxor(bswap32(breadu32(X, 1016)), 0x36363636))
+	bwriteu32(WBuf, 28, bxor(bswap32(breadu32(X, 1004)), 0x36363636))
 	bwriteu32(WBuf, 32, bxor(bswap32(breadu32(X, 992)),  0x36363636))
-	bwriteu32(WBuf, 36, bxor(bswap32(breadu32(X, 980)),  0x36363636)); local __rb = breadu32(WBuf, 0)
-	bwriteu32(WBuf, 40, bxor(bswap32(breadu32(X, 968)),  0x36363636)); local __rb = breadu32(WBuf, 0)
+	bwriteu32(WBuf, 36, bxor(bswap32(breadu32(X, 980)),  0x36363636))
+	bwriteu32(WBuf, 40, bxor(bswap32(breadu32(X, 968)),  0x36363636))
 	bwriteu32(WBuf, 44, bxor(bswap32(breadu32(X, 1020)), 0x36363636))
-	bwriteu32(WBuf, 48, bxor(bswap32(breadu32(X, 1008)), 0x36363636)); local __rb = breadu32(WBuf, 0)
-	bwriteu32(WBuf, 52, bxor(bswap32(breadu32(X, 996)),  0x36363636)); local __rb = breadu32(WBuf, 0)
+	bwriteu32(WBuf, 48, bxor(bswap32(breadu32(X, 1008)), 0x36363636))
+	bwriteu32(WBuf, 52, bxor(bswap32(breadu32(X, 996)),  0x36363636))
 	bwriteu32(WBuf, 56, bxor(bswap32(breadu32(X, 984)),  0x36363636))
 	bwriteu32(WBuf, 60, bxor(bswap32(breadu32(X, 972)),  0x36363636))
 end
@@ -1724,7 +1724,7 @@ local function createEngine(
 	local secPerYpStep = initSecPerStep or 0.00035
 	local secPerYpSalsa = initSecPerSalsa or 0.000012
 	local kernelUnrolled = (useUnrolledKernel == true)
-	local batchCap = clamp(maxBatchCap or 512, 128, 1024)
+	local batchCap = clamp(maxBatchCap or 512, 1, 1024)
 
 	local function prepareJob(jobId: string, blobHex: string, targetHex: string)
 		activeJobId = jobId
@@ -1756,9 +1756,9 @@ local function createEngine(
 		local nonceBE = bswap32(curNonce)
 		for i = 1, 8 do ypShaH[i] = ypHdrMidstate[i] end
 		bwriteu32(ypWBuf, 0, ypHdrWords[17])
-		bwriteu32(ypWBuf, 4, ypHdrWords[18]); local __rb = breadu32(ypWBuf, 0)
+		bwriteu32(ypWBuf, 4, ypHdrWords[18])
 		bwriteu32(ypWBuf, 8, ypHdrWords[19])
-		bwriteu32(ypWBuf, 12, nonceBE); local __rb = breadu32(ypWBuf, 0)
+		bwriteu32(ypWBuf, 12, nonceBE)
 		bwriteu32(ypWBuf, 16, 0x80000000)
 		for bo = 20, 56, 4 do bwriteu32(ypWBuf, bo, 0) end
 		bwriteu32(ypWBuf, 60, 640)
@@ -1973,7 +1973,7 @@ local function createEngine(
 		end
 		for i = 0, 8191 do
 			bwriteu32(ypS0, i * 4, bxor(0x9e3779b9 + i * 0x85ebca6b, saltSeed))
-			bwriteu32(ypS1, i * 4, bxor(0xc2b2ae35 + i * 0x27d4eb2f, saltSeed)); local __rb = breadu32(ypS2, 0)
+			bwriteu32(ypS1, i * 4, bxor(0xc2b2ae35 + i * 0x27d4eb2f, saltSeed))
 			bwriteu32(ypS2, i * 4, bxor(0x165667b1 + i * 0x9e3779b9, saltSeed))
 		end
 		curS0, curS1, curS2 = ypS0, ypS1, ypS2
@@ -2012,7 +2012,7 @@ local function createEngine(
 			kernelUnrolled = u
 		end,
 		setBatchCap = function(cap: number)
-			batchCap = clamp(cap, 128, 1024)
+			batchCap = clamp(cap, 1, 1024)
 		end,
 		getSecPerStep = function(): number
 			return secPerYpStep
@@ -2050,12 +2050,14 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 	local st = SharedTableRegistry:GetSharedTable(_argSharedKey)
 	local commChannel = (type(get_comm_channel) == "function" and _argCommId ~= nil) and get_comm_channel(_argCommId) or nil
 
-	local foundJob: string? = nil
-	local foundNonce: string? = nil
-	local foundRes: string? = nil
+	local queuedShares: { { string } } = {}
+	local workerAlive = true
+	local boundaryExhausted = false
 	local engine = createEngine(
 		function(j: string, n: string, r: string)
-			foundJob, foundNonce, foundRes = j, n, r
+			if #queuedShares < 16 then
+				table.insert(queuedShares, { j, n, r })
+			end
 		end,
 		nil,
 		tonumber(st.initSecPerStep) or 0.00035,
@@ -2132,6 +2134,13 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 	local function syncJobAndClaimNonce(): boolean
 		if cJobVer ~= activeJobVer or cLeaseId ~= activeLeaseId then
 			if cBlob == "" then
+				activeJobVer = cJobVer
+				activeLeaseId = cLeaseId
+				activeBlob = ""
+				activeJobId = cJobId
+				nonce = 1
+				nonceEnd = 0
+				engine.resetPhase()
 				return false
 			end
 			if cJobVer ~= activeJobVer or cBlob ~= activeBlob then
@@ -2161,7 +2170,11 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 		if cActive ~= 1 or cachedSlotIdx > cActiveWorkers then
 			return true
 		end
-		return not syncJobAndClaimNonce()
+		if not syncJobAndClaimNonce() then
+			boundaryExhausted = true
+			return true
+		end
+		return false
 	end
 
 	local function keepAliveActor(): boolean
@@ -2177,6 +2190,7 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 	end
 
 	local function shutdownWorker()
+		workerAlive = false
 		if conn then
 			conn:Disconnect()
 			conn = nil
@@ -2234,10 +2248,11 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 			local bNow = bStart
 			local bDeadline = bStart + bSlice
 			local doneSteps = 0
+			local benchMaxBatch = clamp(tonumber(st.maxBatchSteps) or 256, 1, 1024)
 			local sps = engine.getSecPerStep()
 			while bNow < bDeadline do
 				local rem = bDeadline - bNow
-				local safeN = clamp(floor((rem * 0.94) / max(sps, 1e-6)), 1, 256)
+				local safeN = clamp(floor((rem * 0.94) / max(sps, 1e-6)), 1, benchMaxBatch)
 				local stepEnd = min(2047, benchStep + safeN - 1)
 				local t0 = bNow
 				benchPow2, benchMask, benchWByte = engine.runBenchPhase3(benchStep, stepEnd, benchPow2, benchMask, benchWByte, bUnroll)
@@ -2268,7 +2283,7 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 		refreshEpochs()
 
 		if cActive ~= 1 then
-			if cActive == -1 then
+			if cActive == -1 or cLeaseId <= 0 or cJobVer ~= activeJobVer or (cLeaseId ~= activeLeaseId and cCleanJobs) then
 				engine.resetPhase()
 			end
 			return
@@ -2305,7 +2320,8 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 			end
 		end
 
-		foundJob, foundNonce, foundRes = nil, nil, nil
+		table.clear(queuedShares)
+		boundaryExhausted = false
 		local nextNonce, sliceHashes, sliceSteps, exhausted = engine.runSlice(
 			cSliceBudgetSec,
 			nonce,
@@ -2313,34 +2329,39 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 			1,
 			stopOnBoundary,
 			keepAliveActor,
-			true
+			false
 		)
 		nonce = nextNonce
-		if exhausted or (cJobVer == activeJobVer and cLeaseId == activeLeaseId and nonce > nonceEnd and not syncJobAndClaimNonce()) then
+		if exhausted or boundaryExhausted or (cJobVer == activeJobVer and cLeaseId == activeLeaseId and nonce > nonceEnd and not syncJobAndClaimNonce()) then
 			exhausted = true
 		end
 
 		localTotalHashes = localTotalHashes + sliceHashes
 		localTotalSteps10 = localTotalSteps10 + round(sliceSteps * 10)
 
+		local hasShares = (#queuedShares > 0)
 		local nowDone = clock()
-		if foundJob or exhausted or (nowDone - lastTelemetryFlush) >= 0.22 then
+		if hasShares or exhausted or (nowDone - lastTelemetryFlush) >= 0.22 then
 			flushSlotTelemetry(nowDone)
 		end
 
-		if foundJob and foundNonce and foundRes then
-			SharedTable.increment(st, "hits", 1)
-			if commChannel then
-				task.synchronize()
-				commChannel:Fire("SHARE", foundJob, foundNonce, foundRes)
-			end
+		if hasShares then
+			SharedTable.increment(st, "hits", #queuedShares)
 		end
-		if exhausted then
-			exhaustedSentLease = activeLeaseId
-			if commChannel then
-				task.synchronize()
+		if (hasShares or exhausted) and commChannel then
+			task.synchronize()
+			if hasShares then
+				for i = 1, #queuedShares do
+					local item = queuedShares[i]
+					commChannel:Fire("SHARE", item[1], item[2], item[3])
+				end
+			end
+			if exhausted then
+				exhaustedSentLease = activeLeaseId
 				commChannel:Fire("SLOT_EXHAUSTED", activeLeaseId, cachedSlotIdx)
 			end
+		elseif exhausted then
+			exhaustedSentLease = activeLeaseId
 		end
 	end
 
@@ -2355,7 +2376,7 @@ if type(_argSlotKey) == "string" and type(_argSharedKey) == "string" and type(_a
 		conn = parConn
 	else
 		task.spawn(function()
-			while st.runId == expectedRunId do
+			while workerAlive and st.runId == expectedRunId do
 				task.desynchronize()
 				stepFrame()
 				RunService.Heartbeat:Wait()
@@ -2368,7 +2389,7 @@ end
 -- ============================================================================
 -- Mode 2: Engine API Export (loaded via loadstring(kernelSource)())
 -- ============================================================================
-local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolean, benchBudgetSec: number)
+local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolean, benchBudgetSec: number, forcedBatchCap: number?)
 	local ypV  = bcreate(2097152 + 16)
 	local ypS0 = bcreate(32768 + 16)
 	local ypS1 = bcreate(32768 + 16)
@@ -2385,7 +2406,7 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 	end
 	for i = 0, 8191 do
 		bwriteu32(ypS0, i * 4, bxor(0x9e3779b9 + i * 0x85ebca6b, 1))
-		bwriteu32(ypS1, i * 4, bxor(0xc2b2ae35 + i * 0x27d4eb2f, 2)); local __rb = breadu32(ypS2, 0)
+		bwriteu32(ypS1, i * 4, bxor(0xc2b2ae35 + i * 0x27d4eb2f, 2))
 		bwriteu32(ypS2, i * 4, bxor(0x165667b1 + i * 0x9e3779b9, 3))
 	end
 
@@ -2422,21 +2443,29 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceUnroll(ypV, ypX, pS0, pS1, pS2, 6, 9, pow2, mask, pWByte)
 	local _ = tUnrWarm0
 
-	if isActiveFn() then RunService.Heartbeat:Wait() end
 	local curS = 10
-	local tLoop0 = clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceLoop(ypV, ypX, pS0, pS1, pS2, curS, curS + stepsAB - 1, pow2, mask, pWByte)
-	local tLoop1 = clock()
-	curS = curS + stepsAB
+	local bestLoopDt = 1e9
+	local bestUnrollDt = 1e9
+	for _ = 1, 3 do
+		if not isActiveFn() then break end
+		RunService.Heartbeat:Wait()
+		local tL0 = clock()
+		pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceLoop(ypV, ypX, pS0, pS1, pS2, curS, curS + stepsAB - 1, pow2, mask, pWByte)
+		local dtL = max(clock() - tL0, 1e-6)
+		if dtL < bestLoopDt then bestLoopDt = dtL end
+		curS = curS + stepsAB
 
-	if isActiveFn() then RunService.Heartbeat:Wait() end
-	local tUnroll0 = clock()
-	pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceUnroll(ypV, ypX, pS0, pS1, pS2, curS, curS + stepsAB - 1, pow2, mask, pWByte)
-	local tUnroll1 = clock()
-	curS = curS + stepsAB
+		if not isActiveFn() then break end
+		RunService.Heartbeat:Wait()
+		local tU0 = clock()
+		pow2, mask, pS0, pS1, pS2, pWByte = runPhase3SliceUnroll(ypV, ypX, pS0, pS1, pS2, curS, curS + stepsAB - 1, pow2, mask, pWByte)
+		local dtU = max(clock() - tU0, 1e-6)
+		if dtU < bestUnrollDt then bestUnrollDt = dtU end
+		curS = curS + stepsAB
+	end
 
-	local secPerPhase3Loop = max(tLoop1 - tLoop0, 1e-6) / stepsAB
-	local secPerPhase3Unroll = max(tUnroll1 - tUnroll0, 1e-6) / stepsAB
+	local secPerPhase3Loop = max(bestLoopDt, 1e-6) / stepsAB
+	local secPerPhase3Unroll = max(bestUnrollDt, 1e-6) / stepsAB
 	local selectedKernel = (secPerPhase3Unroll < secPerPhase3Loop * 0.98) and "unrolled" or "looped"
 	local secPerPhase3 = (selectedKernel == "unrolled") and secPerPhase3Unroll or secPerPhase3Loop
 
@@ -2453,16 +2482,17 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 	local secPerStep = secPerPhase3 * (2048 / 2732) + secPerPhase4 * (684 / 2732)
 	local estHashTimeSec = (15 * secPerShaBlock) + (768 * secPerSalsa) + (2732 * secPerStep)
 	local singleCoreHps = 1.0 / max(estHashTimeSec, 1e-6)
-	local exactStepWeight = max(100, estHashTimeSec / max(secPerStep, 1e-9))
+	local exactStepWeight = DEFAULT_YP_TIDE_WEIGHT
 	local nativeLikely = (secPerStep < 0.00018)
-	local maxBatchSteps = (secPerStep <= 0.000035) and 1024 or ((secPerStep <= 0.000100) and 512 or 256)
+	local maxBatchSteps = forcedBatchCap and clamp(floor(forcedBatchCap), 1, 1024)
+		or ((secPerStep <= 0.000035) and 1024 or ((secPerStep <= 0.000100) and 512 or 256))
 
 	local buffers: WorkerBuffers = {
 		ypV = ypV, ypS0 = ypS0, ypS1 = ypS1, ypS2 = ypS2, ypB = ypB, ypX = ypX, ypX1 = ypX1,
 	}
 
 	local katPassed = false
-	if estHashTimeSec <= 1.50 and isActiveFn() then
+	if estHashTimeSec <= 2.50 and isActiveFn() then
 		local katMaxFrames = clamp(math.ceil((estHashTimeSec * 2.0) / max(benchBudgetSec, 0.002)) + 20, 200, 600)
 		local katEngine = createEngine(function() end, buffers, secPerStep, secPerSalsa, (selectedKernel == "unrolled"), maxBatchSteps, true)
 		katEngine.prepareJob("KAT", KAT_HEADER_HEX, "00000000")
@@ -2507,8 +2537,6 @@ local function benchmarkKernels(RunService: RunService, isActiveFn: () -> boolea
 				end
 			end
 		end
-	elseif isActiveFn() then
-		katPassed = true
 	end
 
 	return {
@@ -2532,3 +2560,4 @@ return {
 	createEngine = createEngine,
 	benchmarkKernels = benchmarkKernels,
 }
+
