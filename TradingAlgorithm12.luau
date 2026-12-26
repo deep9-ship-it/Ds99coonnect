@@ -1306,9 +1306,23 @@ function Algo.AnalyzeMarketCell(tag: string, st: any, ex: any?, pol: any, memCfg
 	local sigma = math.clamp(ind.atrPct / 100, 0.02, 0.25)
 	local reservationPrice = math.max(1, math.floor(anchorFair - (pol.slotPressure or 0) * ((pol.preset and pol.preset.gammaRisk) or 0.26) * (sigma ^ 2) * anchorFair * 6))
 
+	-- [STEADY SIZING] liquid, calm stackables are bought in bulk so the flat fee is spread out
+	local steadyCap = 0
+	if info.Kind == "fungible" and info.FeeClass ~= "unit" and memCfg.steadySizing ~= false
+		and not isTrap and not ind.isDropping and not ind.supplyRising
+		and ind.atrPct <= 6 and churnPerHr >= 10 and listed >= 10 then
+		steadyCap = math.floor(math.min(tonumber(memCfg.steadyMaxQty) or 30, churnPerHr * 0.5, listed))
+	end
+
 	local function pickBundleQty(unitBuy: number, isInstant: boolean, allocFrac: number): number
 		if info.Kind ~= "fungible" or info.FeeClass == "unit" or unitBuy <= 0 then return 1 end
 		local afford = math.max(1, math.floor(math.max(1000, math.floor((ctx.usableBudget or 0) * allocFrac)) / unitBuy))
+		if steadyCap > 1 then
+			-- still limited by the per-slot share of budget and the game's group limit
+			local spend = (ctx.usableBudget or 0) * maxSlotCapFrac * 0.75
+			if (perf.consecLoss or 0) >= 1 then spend *= 0.5 end
+			return math.max(1, math.min(steadyCap, math.floor(spend / unitBuy), remLimit))
+		end
 		local fastCap = (st.key == "stack:ekey") and 15 or ((st.key == "stack:egg" or st.key == "stack:mtoken") and 5 or 8)
 		local liqCap = isInstant and math.max(1, math.min(3, math.floor(math.max(1, listed) * 0.1))) or math.max(1, math.min(fastCap, math.floor(math.max(20, listed) * 0.05)))
 		return math.clamp(math.min(afford, math.max(1, remLimit), liqCap), 1, fastCap)
@@ -1353,9 +1367,9 @@ function Algo.AnalyzeMarketCell(tag: string, st: any, ex: any?, pol: any, memCfg
 	if staleAgeSec > 5400 or isTrap or not pol.tradingAllowed then return marketRow, nil end
 	if memCfg.rarityAllowBuy and memCfg.rarityAllowBuy[rarity] == false then return marketRow, nil end
 	if memCfg.categoryAllow and memCfg.categoryAllow[category] == false then return marketRow, nil end
-	if not pol.allowHighFee and (info.FeeClass == "unit" or info.FeeClass == "divine") then return marketRow, nil end
-	if remLimit <= 0 or os.time() < (perf.cooldownUntil or 0) then return marketRow, nil end
-	if ask > 0 and priorRef > 0 and ask > (priorRef * 2.5) then return marketRow, nil end
+	if not pol.allowHighFee and (info.FeeClass == "unit" or info.FeeClass == "divine") then marketRow.blockReason = "listing fee too high for your gems"; return marketRow, nil end
+	if remLimit <= 0 or os.time() < (perf.cooldownUntil or 0) then marketRow.blockReason = (remLimit <= 0) and "game group limit reached" or "cooling down after losses"; return marketRow, nil end
+	if ask > 0 and priorRef > 0 and ask > (priorRef * 2.5) then marketRow.blockReason = "ask is over 2.5x its usual price"; return marketRow, nil end
 
 	local customTarget = memCfg.priceTargets and memCfg.priceTargets[st.key] or nil
 	local targetMatched = (customTarget and customTarget.buyAt and ask > 0 and listed > 0 and ask <= customTarget.buyAt)
@@ -1363,15 +1377,15 @@ function Algo.AnalyzeMarketCell(tag: string, st: any, ex: any?, pol: any, memCfg
 	local unitFee = ctx.getSellFee(info, 1, ex)
 	local reqConf = (unitFee >= 10000) and math.max(pol.minConfidence or 56, 70) or (pol.minConfidence or 56)
 	if userSugBuy or userSugFocus then reqConf = math.max(44, reqConf - 10) end
-	if not targetMatched and confidence < reqConf then return marketRow, nil end
+	if not targetMatched and confidence < reqConf then marketRow.blockReason = string.format("confidence %d, needs %d", confidence, reqConf); return marketRow, nil end
 
 	if not targetMatched then
-		if pol.avoidEmptyAndFlooded and (listed == 0 or thought == "NO SUPPLIES" or thought == "OVERSUPPLIED") then return marketRow, nil end
-		if pol.steadyOnly and (demandScore < 45 or ind.atrPct > 10.5 or thought == "FAST • SWINGING" or thought == "RARE • SLOW SELL") then return marketRow, nil end
+		if pol.avoidEmptyAndFlooded and (listed == 0 or thought == "NO SUPPLIES" or thought == "OVERSUPPLIED") then marketRow.blockReason = (listed == 0) and "nothing listed" or ("market looks " .. thought); return marketRow, nil end
+		if pol.steadyOnly and (demandScore < 45 or ind.atrPct > 10.5 or thought == "FAST • SWINGING" or thought == "RARE • SLOW SELL") then marketRow.blockReason = "steady-only mode: demand too low or price too jumpy"; return marketRow, nil end
 	end
 
 	local minPrice = math.max(unitFee * 6, (pol.resolvedMode == "SAFE") and 8000 or 3500)
-	if not targetMatched and (anchorFair <= 0 or anchorFair < minPrice) then return marketRow, nil end
+	if not targetMatched and (anchorFair <= 0 or anchorFair * math.max(1, steadyCap) < minPrice) then marketRow.blockReason = "order value too small for the fee"; return marketRow, nil end
 
 	-- Speed-Aware ROI Floor (MINUTES allows 1.0% net profit!)
 	local speedMode = pol.speedMode or "ADAPTIVE"
@@ -1512,6 +1526,7 @@ function Algo.AnalyzeMarketCell(tag: string, st: any, ex: any?, pol: any, memCfg
 		end
 	end
 
+	if not bestCand then marketRow.blockReason = string.format("no price clears tax, fee and the %.1f%% profit floor", effMinRoi) end
 	return marketRow, bestCand
 end
 
